@@ -1,0 +1,34 @@
+
+> frontend@0.1.0 dev
+> next dev --turbopack
+
+ ⚠ Port 3000 is in use, using available port 3001 instead.
+   ▲ Next.js 15.3.3 (Turbopack)
+   - Local:        http://localhost:3001
+   - Network:      http://192.168.2.101:3001
+   - Environments: .env.local
+
+ ✓ Starting...
+Slow filesystem detected. If F:\Brainwave\brainwavefassion-frontend-main\.next is a network drive, consider moving it to a local folder. If you have an antivirus enabled, consider excluding your project directory.
+ ✓ Ready in 6.9s
+ ○ Compiling /product/[id] ...
+ ✓ Compiled /product/[id] in 22.9s
+ GET /product/6a7feb585cdcba6ca9c919db 200 in 30474ms
+ ✓ Compiled in 585ms
+ ✓ Compiled in 497ms
+ ✓ Compiled /product/[id] in 59ms
+ ⨯ ReferenceError: clg is not defined
+    at ProductDetails (src\app\(home-layout)\product\[id]\ProductDetails.jsx:28:2)
+  26 |
+  27 | const ProductDetails = ({ data }) => {
+> 28 |   clg;
+     |  ^
+  29 |   const [selectedAttribute, setSelectedAttribute] = useState({});
+  30 |   const [quantity, setQuantity] = useState(1);
+  31 |   const { data: relatedProducts, isLoading } = useRelatedProductQuery( {
+  digest: '1206019835'
+}
+ GET /product/6a7feb585cdcba6ca9c919db 500 in 2160ms
+ ✓ Compiled in 489ms
+ ✓ Compiled in 428ms
+ ✓ Compiled in 411ms

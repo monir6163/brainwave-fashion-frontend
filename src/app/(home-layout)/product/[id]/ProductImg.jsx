@@ -1,0 +1,87 @@
+/* eslint-disable react/prop-types */
+import getMedia from "@/utils/getMedia";
+import { Image as AntdImage, Skeleton } from "antd";
+import Image from "next/image";
+import { useEffect, useRef, useState } from "react";
+import { FaHeart } from "react-icons/fa6";
+
+const ProductImg = ({
+  media,
+  data,
+  setIsFavorite,
+  isFavorite,
+  handleAddToWishList,
+}) => {
+  const [productDefaultPhoto, setProductDefaultPhoto] = useState(0);
+  const mainImgRef = useRef();
+
+  // ✅ media prop change হলে (variant বদলালে) selected index রিসেট করা
+  useEffect(() => {
+    setProductDefaultPhoto(0);
+  }, [media]);
+
+  const getMainPhoto = () => {
+    return media?.length > 0
+      ? getMedia(media[productDefaultPhoto]?.name || media[0]?.name)
+      : "";
+  };
+
+  const activeImg = (i) => {
+    return productDefaultPhoto === i ? true : false;
+  };
+
+  return (
+    <div className=" flex items-start gap-3 flex-col-reverse xl:flex-row select-none">
+      <div className="xl:w-[15%] w-full grid grid-cols-5 xl:grid-cols-1 gap-3">
+        {media?.map((m, i) => (
+          <div
+            onClick={() => setProductDefaultPhoto(i)}
+            className={`relative aspect-video md:aspect-square w-full cursor-pointer rounded-md overflow-hidden ring-2 transition-all ${
+              activeImg(i)
+                ? "ring-cyan-700"
+                : "ring-transparent hover:ring-gray-300"
+            }`}
+            key={m?._id || m?.name || i}
+          >
+            <Image
+              width={500}
+              height={500}
+              src={getMedia(m.name)}
+              className="absolute top-0 object-cover left-0 w-full h-full z-40"
+              alt=""
+            />
+            <Skeleton.Image
+              className="!w-full !h-full absolute top-0 left-0 z-20"
+              active={true}
+            />
+          </div>
+        ))}
+      </div>
+      <div
+        ref={mainImgRef}
+        className={`w-full xl:w-[85%] border border-gray-100  relative rounded-xl overflow-hidden aspect-square`}
+      >
+        <AntdImage
+          width={500}
+          height={500}
+          preview={true}
+          src={getMainPhoto()}
+          className="!w-full  left-0 top-0 absolute object-cover  !h-full z-40"
+          alt=""
+        />
+        <FaHeart
+          onClick={handleAddToWishList}
+          className={`absolute top-3 cursor-pointer  right-4 z-40 text-2xl md:text-3xl ${
+            isFavorite ? "text-cyan-700" : "text-white"
+          }`}
+        />
+        <Skeleton.Image
+          className="!w-full !h-full absolute top-0 left-0 z-20"
+          active={true}
+        />
+      </div>
+    </div>
+  );
+};
+
+export default ProductImg;
