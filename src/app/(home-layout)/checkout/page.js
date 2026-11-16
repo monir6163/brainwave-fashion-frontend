@@ -10,6 +10,7 @@ import { getAttribute } from "@/utils/cart";
 import { getCheckoutSessionId } from "@/utils/checkoutSession";
 import getMedia from "@/utils/getMedia";
 import pushToDataLayer from "@/utils/pushDatalayer";
+import { getStoredUtm } from "@/utils/utm";
 import { message, Radio } from "antd";
 import dayjs from "dayjs";
 import {
@@ -74,6 +75,7 @@ const Page = () => {
         deliveryCharge,
         discount: appliedCoupon?.discountValue || 0,
         couponCode: appliedCoupon?.code || couponCode || "",
+        utm: getStoredUtm(),
       });
     } catch (error) {
       console.error("Abandoned checkout capture failed:", error);

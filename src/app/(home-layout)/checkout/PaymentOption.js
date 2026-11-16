@@ -17,6 +17,7 @@ import {
   getCheckoutSessionId,
 } from "@/utils/checkoutSession";
 import pushToDataLayer from "@/utils/pushDatalayer";
+import { getStoredUtm } from "@/utils/utm";
 
 const PaymentOption = ({ data, deliveryCharge, discount }) => {
   const [paymentMethod, setPaymentMethod] = useState("cash");
@@ -82,6 +83,8 @@ const PaymentOption = ({ data, deliveryCharge, discount }) => {
       paymentMethod,
 
       discount: discountAmount,
+
+      utm: getStoredUtm(),
     };
 
     try {

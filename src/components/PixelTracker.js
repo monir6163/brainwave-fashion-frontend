@@ -2,11 +2,13 @@
 
 import { useEffect } from "react";
 import { usePathname } from "next/navigation";
+import { captureUtmFromUrl } from "@/utils/utm";
 
 const PixelTracker = () => {
   const pathname = usePathname();
 
   useEffect(() => {
+    captureUtmFromUrl();
     const loadPixel = async () => {
       if (typeof window !== "undefined") {
         const ReactPixel = (await import("react-facebook-pixel")).default;
@@ -23,6 +25,7 @@ const PixelTracker = () => {
   }, []);
 
   useEffect(() => {
+    captureUtmFromUrl();
     const trackPageView = async () => {
       if (typeof window !== "undefined") {
         const ReactPixel = (await import("react-facebook-pixel")).default;
