@@ -27,10 +27,14 @@ import { IoBagSharp } from "react-icons/io5";
  */
 
 const JEWELRY_MODES = [
-  { key: "auto", label: "Auto Detect" },
-  { key: "earrings", label: "Earrings / Jhumka (কানের দুল)" },
-  { key: "necklace", label: "Necklace / Set (গলার সেট)" },
-  { key: "tikli", label: "Tikli / Maang Tikka (টিকলি)" },
+  { key: "auto", label: "Auto Detect (সব ধরনের জুয়েলারি)" },
+  { key: "necklace_set", label: "Full Jewelry Set (হার + কানের দুল সেট)" },
+  { key: "necklace", label: "Necklace / Choker / Mala (গলার হার / মালা)" },
+  { key: "earrings", label: "Earrings / Jhumka (কানের দুল / ঝুমকা)" },
+  { key: "bangles", label: "Bangles / Bracelet (চুড়ি / বালা / ব্রেসলেট)" },
+  { key: "ring", label: "Finger Ring (আংটি)" },
+  { key: "tikli", label: "Tikli / Maang Tikka / Crown (টিকলি / ঝাপটা)" },
+  { key: "nosering", label: "Nose Ring / Nath (নথ / নাকফুল)" },
 ];
 
 const inferJewelryMode = (product) => {
@@ -38,29 +42,104 @@ const inferJewelryMode = (product) => {
     product?.title || "",
     product?.category?.name || "",
     product?.subCategory?.name || "",
+    product?.subSubCategory?.name || "",
     ...(product?.tags || []),
   ]
     .join(" ")
     .toLowerCase();
 
   if (
-    text.includes("earring") ||
-    text.includes("jhumka") ||
-    text.includes("stud") ||
-    text.includes("দুল") ||
-    text.includes("ঝুমকা")
+    text.includes("bangle") ||
+    text.includes("bracelet") ||
+    text.includes("churi") ||
+    text.includes("bala") ||
+    text.includes("mantasha") ||
+    text.includes("cuff") ||
+    text.includes("চুড়ি") ||
+    text.includes("বালা") ||
+    text.includes("ব্রেসলেট") ||
+    text.includes("মানতাশা")
   ) {
-    return "earrings";
+    return "bangles";
   }
+
+  if (
+    (text.includes("ring") &&
+      !text.includes("earring") &&
+      !text.includes("ear ring")) ||
+    text.includes("আংটি")
+  ) {
+    return "ring";
+  }
+
+  if (
+    text.includes("nath") ||
+    text.includes("nose") ||
+    text.includes("নথ") ||
+    text.includes("নাকফুল")
+  ) {
+    return "nosering";
+  }
+
   if (
     text.includes("tikli") ||
     text.includes("tikka") ||
+    text.includes("maang") ||
+    text.includes("jhumar") ||
+    text.includes("passa") ||
+    text.includes("crown") ||
     text.includes("টিকলি") ||
-    text.includes("সিঁথি")
+    text.includes("সিঁথি") ||
+    text.includes("ঝাপটা") ||
+    text.includes("মুকুট")
   ) {
     return "tikli";
   }
-  return "necklace";
+
+  if (
+    (text.includes("earring") ||
+      text.includes("ear ring") ||
+      text.includes("jhumka") ||
+      text.includes("stud") ||
+      text.includes("tops") ||
+      text.includes("দুল") ||
+      text.includes("ঝুমকা") ||
+      text.includes("কানের")) &&
+    !text.includes("necklace") &&
+    !text.includes("set") &&
+    !text.includes("হার") &&
+    !text.includes("সেট")
+  ) {
+    return "earrings";
+  }
+
+  if (
+    text.includes("set") ||
+    text.includes("combo") ||
+    text.includes("bridal") ||
+    text.includes("সেট") ||
+    text.includes("কম্বো")
+  ) {
+    return "necklace_set";
+  }
+
+  if (
+    text.includes("necklace") ||
+    text.includes("choker") ||
+    text.includes("pendant") ||
+    text.includes("locket") ||
+    text.includes("chain") ||
+    text.includes("mala") ||
+    text.includes("haar") ||
+    text.includes("হার") ||
+    text.includes("মালা") ||
+    text.includes("চোকার") ||
+    text.includes("লকেট")
+  ) {
+    return "necklace";
+  }
+
+  return "auto";
 };
 
 // Resize customer image to multiples of 8 (max 896px) and return { dataUrl, width, height }
@@ -144,7 +223,11 @@ const AiJewelryTryOnModal = ({
         customerImage: photoObj.dataUrl,
         jewelryImage: mediaName,
         mode: selectedMode,
+        productId: product?._id || "",
         productTitle: product?.title || "",
+        categoryName: product?.category?.name || "",
+        subCategoryName: product?.subCategory?.name || "",
+        tags: product?.tags || [],
         width: photoObj.width || 768,
         height: photoObj.height || 768,
       }).unwrap();
