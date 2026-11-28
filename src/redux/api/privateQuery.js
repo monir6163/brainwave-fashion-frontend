@@ -240,9 +240,11 @@ export const privateQuery = createApi({
     }),
     // Neural background-removed & CORS-safe base64 jewelry cutout
     getJewelryCutout: builder.query({
-      query: (name) => {
+      query: (arg) => {
+        const name = typeof arg === "object" ? arg?.name : arg;
+        const mode = typeof arg === "object" ? arg?.mode || "earrings" : "earrings";
         return {
-          url: `/api/v1/ai/jewelry-cutout?name=${encodeURIComponent(name)}`,
+          url: `/api/v1/ai/jewelry-cutout?name=${encodeURIComponent(name)}&mode=${encodeURIComponent(mode)}`,
         };
       },
     }),

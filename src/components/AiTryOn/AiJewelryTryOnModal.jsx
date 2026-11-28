@@ -287,24 +287,27 @@ const AiJewelryTryOnModal = ({
   const [scale, setScale] = useState(1.1);
   const [offsetX, setOffsetX] = useState(0);
   const [offsetY, setOffsetY] = useState(0);
-  const [cutoutSensitivity, setCutoutSensitivity] = useState(32);
-  const [splitPair, setSplitPair] = useState(true);
+  const [cutoutSensitivity, setCutoutSensitivity] = useState(0);
+  const [splitPair, setSplitPair] = useState(false);
 
   const activeMediaName =
     mediaList?.[selectedMediaIdx]?.name || product?.media?.[0]?.name || "";
 
-  // 100% Local VPS C++ Sharp Cutout Query (Zero external API limits!)
+  const effectiveMode = mode === "auto" ? inferJewelryMode(product) : mode;
+
+  // 100% Local VPS In-Process ONNX + C++ Sharp Cutout Query (Zero external API limits!)
   const { data: vpsCutoutData, isFetching: isCutoutLoading } =
-    useGetJewelryCutoutQuery(activeMediaName, {
-      skip: !open || !activeMediaName,
-    });
+    useGetJewelryCutoutQuery(
+      { name: activeMediaName, mode: effectiveMode },
+      {
+        skip: !open || !activeMediaName,
+      },
+    );
 
   const [cameraActive, setCameraActive] = useState(false);
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const outputCanvasRef = useRef(null);
-
-  const effectiveMode = mode === "auto" ? inferJewelryMode(product) : mode;
 
   // Build isolated jewelry piece whenever VPS cutout response arrives or user tweaks settings
   useEffect(() => {
