@@ -238,6 +238,14 @@ export const privateQuery = createApi({
         };
       },
     }),
+    // Neural background-removed & CORS-safe base64 jewelry cutout
+    getJewelryCutout: builder.query({
+      query: (name) => {
+        return {
+          url: `/api/v1/ai/jewelry-cutout?name=${encodeURIComponent(name)}`,
+        };
+      },
+    }),
   }),
 });
 
@@ -266,4 +274,5 @@ export const {
   useMarkCheckoutConvertedMutation,
   useMatchSareeJewelryMutation,
   useGenerateAiTryOnMutation,
+  useGetJewelryCutoutQuery,
 } = privateQuery;

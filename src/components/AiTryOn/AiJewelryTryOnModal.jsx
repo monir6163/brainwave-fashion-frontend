@@ -1,6 +1,9 @@
 "use client";
 
-import { useGenerateAiTryOnMutation } from "@/redux/api/privateQuery";
+import {
+  useGenerateAiTryOnMutation,
+  useGetJewelryCutoutQuery,
+} from "@/redux/api/privateQuery";
 import getMedia from "@/utils/getMedia";
 import { message } from "antd";
 import {
@@ -23,13 +26,14 @@ import { IoBagSharp } from "react-icons/io5";
 
 /**
  * Identity-Preserving AI Jewelry Virtual Try-On Modal
- * - Runs Generative AI (`POST /api/v1/ai/try-on`) to place the jewelry onto a portrait
- * - Uses MediaPipe 478-point Face Landmarker to construct a Feather Inpainting Mask:
- *   The customer's original face (eyes, nose, mouth, cheeks, hair, background) from the
- *   uploaded photo is locked 100% pixel-identical, while ONLY the AI-generated jewelry
- *   zones (left/right earlobes, neck/collarbone, or forehead tikli) are seamlessly blended in!
- * - Also includes a "Smart Jewelry Isolation Overlay" mode that removes both background
- *   AND human skin/hand holding the jewelry and splits paired earrings into left/right ears.
+ * - Fetches the product jewelry image via backend `/api/v1/ai/jewelry-cutout` as a
+ *   base64 PNG (segmented with BiRefNet AI background removal + 100% CORS-free!)
+ * - Extracts the metallic/gemstone jewelry (removing any hand/skin holding it)
+ *   and shows a live "Extracted Jewelry Preview" badge so the user can see the
+ *   exact cutout piece.
+ * - Uses MediaPipe 478-point 3D Face Landmarker to detect exact earlobe / neck /
+ *   forehead coordinates and head yaw angle (automatically hides the occluded
+ *   back ear if the person's head is turned sideways!).
  */
 
 const JEWELRY_MODES = [
@@ -72,13 +76,14 @@ const inferJewelryMode = (product) => {
 const loadImageElement = (src) =>
   new Promise((resolve, reject) => {
     const img = new window.Image();
-    img.crossOrigin = "anonymous";
+    if (!src.startsWith("data:")) {
+      img.crossOrigin = "anonymous";
+    }
     img.onload = () => resolve(img);
     img.onerror = (err) => reject(err);
     img.src = src;
   });
 
-// Resize customer image to max 896px square-padded or proportional JPEG
 const resizeCustomerPhoto = (dataUrl, maxDim = 896) =>
   new Promise((resolve) => {
     const img = new window.Image();
@@ -105,19 +110,27 @@ const resizeCustomerPhoto = (dataUrl, maxDim = 896) =>
   });
 
 /**
- * Smart Jewelry Extractor:
- * Removes BOTH studio/curtain background AND human hand/skin holding the jewelry!
- * Also auto-crops to the tight bounding box of the metallic/stone jewelry and,
- * for earrings photographed as a pair, isolates a single earring piece so two
- * earrings aren't duplicated on one ear.
+ * Extracts pure jewelry from a base64 image (never fails with CORS!).
+ * 1. If the image already has transparency from BiRefNet neural cutout,
+ *    optionally strips smooth skin/hand pixels holding the jewelry.
+ * 2. If the image is opaque, also removes studio/curtain background.
+ * 3. For earrings photographed as a pair, splits out one single earring
+ *    and crops tightly to non-transparent pixels.
  */
-const extractPureJewelryCanvas = (img, mode = "earrings", tolerance = 42) => {
+const extractPureJewelryCanvas = (
+  img,
+  mode = "earrings",
+  skinSensitivity = 40,
+  splitPair = true,
+) => {
   const fullW = img.naturalWidth || img.width || 400;
   const fullH = img.naturalHeight || img.height || 400;
 
-  // If earrings mode and image has two earrings side by side, use the left half
-  const srcW = mode === "earrings" ? Math.round(fullW * 0.54) : fullW;
-  const srcX = mode === "earrings" ? Math.round(fullW * 0.04) : 0;
+  // For earrings photographed as a side-by-side pair, take the left earring region
+  const srcW =
+    mode === "earrings" && splitPair ? Math.round(fullW * 0.54) : fullW;
+  const srcX =
+    mode === "earrings" && splitPair ? Math.round(fullW * 0.04) : 0;
 
   const canvas = document.createElement("canvas");
   canvas.width = srcW;
@@ -129,78 +142,96 @@ const extractPureJewelryCanvas = (img, mode = "earrings", tolerance = 42) => {
     const imgData = ctx.getImageData(0, 0, srcW, fullH);
     const d = imgData.data;
 
-    // Sample border pixels to estimate background color
-    const borderSamples = [];
-    for (let x = 0; x < srcW; x += Math.max(1, Math.floor(srcW / 10))) {
-      borderSamples.push((0 * srcW + x) * 4);
-      borderSamples.push(((fullH - 1) * srcW + x) * 4);
+    // Check if neural cutout already made background transparent
+    let transparentCount = 0;
+    for (let i = 3; i < d.length; i += 16) {
+      if (d[i] < 30) transparentCount++;
     }
-    for (let y = 0; y < fullH; y += Math.max(1, Math.floor(fullH / 10))) {
-      borderSamples.push((y * srcW + 0) * 4);
-      borderSamples.push((y * srcW + (srcW - 1)) * 4);
+    const alreadyTransparent = transparentCount > d.length / 64;
+
+    // Sample border pixels in case image wasn't neurally cutout
+    const borderSamples = [];
+    if (!alreadyTransparent) {
+      for (let x = 0; x < srcW; x += Math.max(1, Math.floor(srcW / 10))) {
+        borderSamples.push((0 * srcW + x) * 4);
+        borderSamples.push(((fullH - 1) * srcW + x) * 4);
+      }
+      for (let y = 0; y < fullH; y += Math.max(1, Math.floor(fullH / 10))) {
+        borderSamples.push((y * srcW + 0) * 4);
+        borderSamples.push((y * srcW + (srcW - 1)) * 4);
+      }
     }
 
     let minX = srcW,
       minY = fullH,
       maxX = 0,
       maxY = 0;
+    let keptPixels = 0;
 
     for (let y = 0; y < fullH; y++) {
       for (let x = 0; x < srcW; x++) {
         const i = (y * srcW + x) * 4;
+        if (d[i + 3] < 20) continue;
+
         const r = d[i];
         const g = d[i + 1];
         const b = d[i + 2];
 
-        // 1. Check distance to any border background sample
-        let minBgDist = 999;
-        for (const bIdx of borderSamples) {
-          const dist = Math.sqrt(
-            (r - d[bIdx]) ** 2 +
-              (g - d[bIdx + 1]) ** 2 +
-              (b - d[bIdx + 2]) ** 2,
-          );
-          if (dist < minBgDist) minBgDist = dist;
-        }
-
-        // 2. Detect dull studio/curtain/white/grey background
         const maxC = Math.max(r, g, b);
         const minC = Math.min(r, g, b);
         const sat = maxC === 0 ? 0 : (maxC - minC) / maxC;
-        const isDullBg =
-          (r > 232 && g > 232 && b > 232) || (sat < 0.16 && minBgDist < tolerance * 1.4);
 
-        // 3. Detect smooth human hand/skin holding the jewelry vs metallic gold/stones
-        // Skin in YCbCr has Cr in [135..175], Cb in [80..125], and moderate saturation without high metallic specular contrast
-        const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
-        const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
-        const isGoldenOrGem =
-          (r > 155 && g > 120 && b < 95 && sat > 0.38) || // bright gold
-          (sat > 0.48) || // ruby/emerald/gemstone
-          (r > 215 && g > 190 && b > 110); // specular metallic highlight
-        const isHandSkin =
-          !isGoldenOrGem &&
-          cr >= 136 &&
-          cr <= 173 &&
-          cb >= 82 &&
-          cb <= 124 &&
-          sat < 0.42;
-
-        // 4. Outer 10% margin fade
-        const edgeMargin =
-          x < srcW * 0.06 ||
-          x > srcW * 0.94 ||
-          y < fullH * 0.06 ||
-          y > fullH * 0.94;
-
-        if (minBgDist < tolerance || isDullBg || isHandSkin || edgeMargin) {
-          d[i + 3] = 0;
-        } else if (minBgDist < tolerance * 1.35) {
-          const ratio = (minBgDist - tolerance) / (tolerance * 0.35);
-          d[i + 3] = Math.round(d[i + 3] * ratio);
+        // Remove background if image was not already transparent
+        if (!alreadyTransparent && skinSensitivity > 0) {
+          let minBgDist = 999;
+          for (const bIdx of borderSamples) {
+            const dist = Math.sqrt(
+              (r - d[bIdx]) ** 2 +
+                (g - d[bIdx + 1]) ** 2 +
+                (b - d[bIdx + 2]) ** 2,
+            );
+            if (dist < minBgDist) minBgDist = dist;
+          }
+          if (
+            minBgDist < skinSensitivity ||
+            (r > 238 && g > 238 && b > 238)
+          ) {
+            d[i + 3] = 0;
+            continue;
+          }
         }
 
-        if (d[i + 3] > 40) {
+        // Remove human hand/skin holding the jewelry while keeping gold, silver, pearls & stones
+        if (skinSensitivity > 10) {
+          const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
+          const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+
+          // Keep bright gold, deep ruby/emerald/colored stones, and bright metallic/pearl highlights
+          const isJewelryTone =
+            (r > 150 && g > 115 && b < 90 && sat > 0.36) || // yellow/antique gold
+            sat > 0.46 || // colorful gemstones (ruby, emerald)
+            (r > 210 && g > 185 && b > 120 && sat < 0.25) || // pearl / silver specular
+            (r < 110 && g < 80); // dark shadow/antique detail inside jewelry
+
+          const isSmoothHandSkin =
+            !isJewelryTone &&
+            cr >= 137 &&
+            cr <= 171 &&
+            cb >= 84 &&
+            cb <= 123 &&
+            sat >= 0.14 &&
+            sat <= 0.41 &&
+            r > g &&
+            g > b;
+
+          if (isSmoothHandSkin) {
+            d[i + 3] = 0;
+            continue;
+          }
+        }
+
+        if (d[i + 3] > 35) {
+          keptPixels++;
           if (x < minX) minX = x;
           if (x > maxX) maxX = x;
           if (y < minY) minY = y;
@@ -209,32 +240,36 @@ const extractPureJewelryCanvas = (img, mode = "earrings", tolerance = 42) => {
       }
     }
 
+    // Safety guard: if skin filter was too aggressive and removed almost everything,
+    // keep the original image / neural cutout intact so jewelry is ALWAYS visible!
+    if (keptPixels < 80) {
+      const fallbackCanvas = document.createElement("canvas");
+      fallbackCanvas.width = srcW;
+      fallbackCanvas.height = fullH;
+      fallbackCanvas
+        .getContext("2d")
+        .drawImage(img, srcX, 0, srcW, fullH, 0, 0, srcW, fullH);
+      return fallbackCanvas;
+    }
+
     ctx.putImageData(imgData, 0, 0);
 
-    // Auto-crop tightly around the extracted jewelry piece
-    if (maxX > minX + 15 && maxY > minY + 15) {
-      const cropW = maxX - minX + 8;
-      const cropH = maxY - minY + 8;
+    if (maxX > minX + 10 && maxY > minY + 10) {
+      const pad = 6;
+      const cropX = Math.max(0, minX - pad);
+      const cropY = Math.max(0, minY - pad);
+      const cropW = Math.min(srcW - cropX, maxX - minX + pad * 2);
+      const cropH = Math.min(fullH - cropY, maxY - minY + pad * 2);
       const cropped = document.createElement("canvas");
       cropped.width = cropW;
       cropped.height = cropH;
       cropped
         .getContext("2d")
-        .drawImage(
-          canvas,
-          Math.max(0, minX - 4),
-          Math.max(0, minY - 4),
-          cropW,
-          cropH,
-          0,
-          0,
-          cropW,
-          cropH,
-        );
+        .drawImage(canvas, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
       return cropped;
     }
   } catch (e) {
-    console.warn("Jewelry extraction fallback:", e);
+    console.warn("extractPureJewelryCanvas error:", e);
   }
   return canvas;
 };
@@ -278,24 +313,34 @@ const AiJewelryTryOnModal = ({
 }) => {
   const [selectedMediaIdx, setSelectedMediaIdx] = useState(0);
   const [mode, setMode] = useState("auto");
-  const [renderStyle, setRenderStyle] = useState("exact_product"); // exact_product (100% same face + 100% same product) | ai_blend (Generative AI with face lock)
+  const [renderStyle, setRenderStyle] = useState("exact_product");
   const [userPhotoUrl, setUserPhotoUrl] = useState(null);
   const [userImgEl, setUserImgEl] = useState(null);
   const [aiImgEl, setAiImgEl] = useState(null);
   const [jewelryCanvas, setJewelryCanvas] = useState(null);
+  const [jewelryPreviewUrl, setJewelryPreviewUrl] = useState(null);
   const [landmarks, setLandmarks] = useState(null);
   const [engineUsed, setEngineUsed] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
 
   // Fine-tune adjustments
-  const [scale, setScale] = useState(1);
+  const [scale, setScale] = useState(1.15);
   const [offsetX, setOffsetX] = useState(0);
   const [offsetY, setOffsetY] = useState(0);
-  const [bgTolerance, setBgTolerance] = useState(42);
+  const [skinSensitivity, setSkinSensitivity] = useState(38);
+  const [splitPair, setSplitPair] = useState(true);
+
+  const activeMediaName =
+    mediaList?.[selectedMediaIdx]?.name || product?.media?.[0]?.name || "";
+
+  // Fetch CORS-safe & BiRefNet neural background-removed product PNG from our backend!
+  const { data: cutoutData, isFetching: isCutoutLoading } =
+    useGetJewelryCutoutQuery(activeMediaName, {
+      skip: !open || !activeMediaName,
+    });
 
   const [generateAiTryOn, { isLoading }] = useGenerateAiTryOnMutation();
 
-  // Camera capture support
   const [cameraActive, setCameraActive] = useState(false);
   const videoRef = useRef(null);
   const streamRef = useRef(null);
@@ -303,26 +348,42 @@ const AiJewelryTryOnModal = ({
 
   const effectiveMode = mode === "auto" ? inferJewelryMode(product) : mode;
 
-  const activeMediaName =
-    mediaList?.[selectedMediaIdx]?.name || product?.media?.[0]?.name || "";
-  const activeJewelryUrl = getMedia(activeMediaName);
-
-  // Extract pure jewelry (removing background + hand) whenever product image or mode changes
+  // Build isolated jewelry canvas whenever backend cutout data or sliders change
   useEffect(() => {
-    if (!open || !activeJewelryUrl) return;
+    if (!open) return;
+    const srcUrl = cutoutData?.image || getMedia(activeMediaName);
+    if (!srcUrl) return;
+
     let cancelled = false;
-    loadImageElement(activeJewelryUrl)
+    loadImageElement(srcUrl)
       .then((img) => {
         if (cancelled) return;
-        setJewelryCanvas(
-          extractPureJewelryCanvas(img, effectiveMode, bgTolerance),
+        const extracted = extractPureJewelryCanvas(
+          img,
+          effectiveMode,
+          skinSensitivity,
+          splitPair,
         );
+        setJewelryCanvas(extracted);
+        try {
+          setJewelryPreviewUrl(extracted.toDataURL("image/png"));
+        } catch {
+          setJewelryPreviewUrl(srcUrl);
+        }
       })
       .catch(() => {});
+
     return () => {
       cancelled = true;
     };
-  }, [open, activeJewelryUrl, effectiveMode, bgTolerance]);
+  }, [
+    open,
+    cutoutData,
+    activeMediaName,
+    effectiveMode,
+    skinSensitivity,
+    splitPair,
+  ]);
 
   // Stop camera when modal closes
   useEffect(() => {
@@ -354,9 +415,7 @@ const AiJewelryTryOnModal = ({
         setAiImgEl(genImg);
         setEngineUsed(res.engine || "Generative AI");
       } else {
-        setErrorMsg(
-          res?.message || "AI ছবি জেনারেট করতে পারেনি।",
-        );
+        setErrorMsg(res?.message || "AI ছবি জেনারেট করতে পারেনি।");
       }
     } catch (err) {
       const msg =
@@ -371,7 +430,7 @@ const AiJewelryTryOnModal = ({
     const compressed = await resizeCustomerPhoto(rawDataUrl, 896);
     setUserPhotoUrl(compressed);
     setAiImgEl(null);
-    setScale(1);
+    setScale(1.15);
     setOffsetX(0);
     setOffsetY(0);
 
@@ -392,15 +451,12 @@ const AiJewelryTryOnModal = ({
       console.warn("Landmark detection warning:", e);
     }
 
-    // If user selected AI Generative Blend mode, also call backend AI
     if (renderStyle === "ai_blend") {
       runGenerativeTryOn(compressed, activeMediaName, effectiveMode);
     }
   };
 
-  // Render output canvas:
-  // - "exact_product": 100% original face + 100% exact isolated product jewelry (hand & background removed)
-  // - "ai_blend": Face-Locked Generative AI Inpainting (original face locked 100%, AI generated jewelry blended only on earlobes/neck)
+  // Render composite output onto the locked customer face
   useEffect(() => {
     if (!userImgEl || !outputCanvasRef.current) return;
     const canvas = outputCanvasRef.current;
@@ -411,30 +467,43 @@ const AiJewelryTryOnModal = ({
     canvas.width = W;
     canvas.height = H;
 
-    // Always start with 100% untouched original customer photo
+    // 1. Draw 100% untouched original customer photo
     ctx.clearRect(0, 0, W, H);
     ctx.drawImage(userImgEl, 0, 0, W, H);
 
     let headTiltRad = 0;
-    let faceWidth = W * 0.42;
+    let faceWidth = W * 0.36;
+    let showLeftEar = true;
+    let showRightEar = true;
 
     if (landmarks && landmarks.length > 454) {
-      const leftEar = landmarks[234];
-      const rightEar = landmarks[454];
+      const leftEar = landmarks[234]; // image-left ear tragion
+      const rightEar = landmarks[454]; // image-right ear tragion
+      const noseTip = landmarks[1]; // nose tip
+
       const dx = (rightEar.x - leftEar.x) * W;
       const dy = (rightEar.y - leftEar.y) * H;
       faceWidth = Math.sqrt(dx * dx + dy * dy);
       headTiltRad = Math.atan2(dy, dx);
+
+      // Head yaw detection: if the person turned their head sideways,
+      // hide the occluded ear so an earring isn't drawn floating over hair/cheek!
+      if (noseTip) {
+        const distLeft = Math.abs(noseTip.x - leftEar.x);
+        const distRight = Math.abs(rightEar.x - noseTip.x);
+        const totalSpan = distLeft + distRight || 0.001;
+        if (distLeft / totalSpan < 0.26) showLeftEar = false;
+        if (distRight / totalSpan < 0.26) showRightEar = false;
+      }
     }
 
-    // Mode B: Generative AI with Face-Lock Mask (only blends AI output at jewelry zones so face NEVER changes)
+    // Mode B: Generative AI with Face-Lock Feather Mask
     if (renderStyle === "ai_blend" && aiImgEl) {
       const maskCanvas = document.createElement("canvas");
       maskCanvas.width = W;
       maskCanvas.height = H;
       const mCtx = maskCanvas.getContext("2d");
 
-      // Draw feathered radial alpha masks ONLY on the jewelry placement regions
       const addFeatherZone = (cx, cy, radius) => {
         const grad = mCtx.createRadialGradient(
           cx,
@@ -454,18 +523,18 @@ const AiJewelryTryOnModal = ({
       };
 
       if (effectiveMode === "earrings") {
-        let lx = W * 0.27,
-          ly = H * 0.55;
-        let rx = W * 0.73,
-          ry = H * 0.55;
+        let lx = W * 0.26,
+          ly = H * 0.54;
+        let rx = W * 0.74,
+          ry = H * 0.54;
         if (landmarks && landmarks[177] && landmarks[401]) {
-          lx = landmarks[177].x * W - faceWidth * 0.08;
-          ly = landmarks[177].y * H + faceWidth * 0.12;
-          rx = landmarks[401].x * W + faceWidth * 0.08;
-          ry = landmarks[401].y * H + faceWidth * 0.12;
+          lx = landmarks[177].x * W - faceWidth * 0.06;
+          ly = landmarks[177].y * H + faceWidth * 0.14;
+          rx = landmarks[401].x * W + faceWidth * 0.06;
+          ry = landmarks[401].y * H + faceWidth * 0.14;
         }
-        addFeatherZone(lx, ly, faceWidth * 0.3);
-        addFeatherZone(rx, ry, faceWidth * 0.3);
+        if (showLeftEar) addFeatherZone(lx, ly, faceWidth * 0.32);
+        if (showRightEar) addFeatherZone(rx, ry, faceWidth * 0.32);
       } else if (effectiveMode === "necklace") {
         let nx = W * 0.5,
           ny = H * 0.74;
@@ -484,7 +553,6 @@ const AiJewelryTryOnModal = ({
         addFeatherZone(fx, fy, faceWidth * 0.28);
       }
 
-      // Composite AI image through the jewelry-zone mask onto the original face
       mCtx.globalCompositeOperation = "source-in";
       mCtx.drawImage(aiImgEl, 0, 0, W, H);
       ctx.drawImage(maskCanvas, 0, 0, W, H);
@@ -499,44 +567,57 @@ const AiJewelryTryOnModal = ({
     const jAspect = jH / (jW || 1);
 
     ctx.save();
-    ctx.shadowColor = "rgba(0, 0, 0, 0.35)";
-    ctx.shadowBlur = Math.max(4, W * 0.012);
+    ctx.shadowColor = "rgba(0, 0, 0, 0.42)";
+    ctx.shadowBlur = Math.max(5, W * 0.014);
     ctx.shadowOffsetY = Math.max(2, H * 0.006);
 
-    const drawPiece = (cx, cy, drawW, drawH, angleRad, flipX = false) => {
+    // Draw jewelry hanging from its top-center hook (for earrings) or centered (for necklace/tikli)
+    const drawHangingFromTop = (hookX, hookY, drawW, drawH, angleRad, flipX) => {
+      ctx.save();
+      ctx.translate(hookX + (offsetX / 100) * W, hookY + (offsetY / 100) * H);
+      ctx.rotate(angleRad);
+      if (flipX) ctx.scale(-1, 1);
+      ctx.drawImage(jewelryCanvas, -drawW / 2, -drawH * 0.08, drawW, drawH);
+      ctx.restore();
+    };
+
+    const drawCentered = (cx, cy, drawW, drawH, angleRad) => {
       ctx.save();
       ctx.translate(cx + (offsetX / 100) * W, cy + (offsetY / 100) * H);
       ctx.rotate(angleRad);
-      if (flipX) ctx.scale(-1, 1);
       ctx.drawImage(jewelryCanvas, -drawW / 2, -drawH / 2, drawW, drawH);
       ctx.restore();
     };
 
     if (effectiveMode === "earrings") {
-      // Place on outer earlobes (landmarks 234/177 left ear, 454/401 right ear), never on the cheeks!
-      let leftX = W * 0.24,
-        leftY = H * 0.54;
-      let rightX = W * 0.76,
-        rightY = H * 0.54;
+      // Exact earlobe attachment point: midpoint between outer tragion (234/454) and lower jaw-ear junction (177/401)
+      let leftHookX = W * 0.26,
+        leftHookY = H * 0.5;
+      let rightHookX = W * 0.74,
+        rightHookY = H * 0.5;
 
       if (landmarks && landmarks[234] && landmarks[454]) {
-        const lOuter = landmarks[234];
-        const rOuter = landmarks[454];
-        const lLower = landmarks[177] || lOuter;
-        const rLower = landmarks[401] || rOuter;
+        const lTragion = landmarks[234];
+        const lLobe = landmarks[177] || landmarks[137] || lTragion;
+        const rTragion = landmarks[454];
+        const rLobe = landmarks[401] || landmarks[366] || rTragion;
 
-        // Anchor directly below the outer ear tragion (earlobe hanging point)
-        leftX = lOuter.x * W - faceWidth * 0.05;
-        leftY = ((lOuter.y + lLower.y) / 2) * H + faceWidth * 0.14;
+        leftHookX = ((lTragion.x + lLobe.x) / 2) * W - faceWidth * 0.05;
+        leftHookY = ((lTragion.y + lLobe.y) / 2) * H + faceWidth * 0.04;
 
-        rightX = rOuter.x * W + faceWidth * 0.05;
-        rightY = ((rOuter.y + rLower.y) / 2) * H + faceWidth * 0.14;
+        rightHookX = ((rTragion.x + rLobe.x) / 2) * W + faceWidth * 0.05;
+        rightHookY = ((rTragion.y + rLobe.y) / 2) * H + faceWidth * 0.04;
       }
 
-      const earW = faceWidth * 0.24 * scale;
-      const earH = Math.min(faceWidth * 0.55 * scale, earW * jAspect);
-      drawPiece(leftX, leftY, earW, earH, headTiltRad, false);
-      drawPiece(rightX, rightY, earW, earH, headTiltRad, true);
+      const earW = faceWidth * 0.28 * scale;
+      const earH = Math.min(faceWidth * 0.68 * scale, earW * jAspect);
+
+      if (showLeftEar) {
+        drawHangingFromTop(leftHookX, leftHookY, earW, earH, headTiltRad * 0.4, false);
+      }
+      if (showRightEar) {
+        drawHangingFromTop(rightHookX, rightHookY, earW, earH, headTiltRad * 0.4, true);
+      }
     } else if (effectiveMode === "necklace") {
       let neckX = W * 0.5;
       let neckY = H * 0.73;
@@ -545,9 +626,9 @@ const AiJewelryTryOnModal = ({
         neckX = chin.x * W;
         neckY = chin.y * H + faceWidth * 0.42;
       }
-      const targetW = faceWidth * 1.15 * scale;
+      const targetW = faceWidth * 1.18 * scale;
       const targetH = targetW * jAspect;
-      drawPiece(neckX, neckY, targetW, targetH, headTiltRad, false);
+      drawCentered(neckX, neckY, targetW, targetH, headTiltRad);
     } else if (effectiveMode === "tikli") {
       let foreheadX = W * 0.5;
       let foreheadY = H * 0.24;
@@ -557,7 +638,7 @@ const AiJewelryTryOnModal = ({
       }
       const tikliW = faceWidth * 0.28 * scale;
       const tikliH = tikliW * jAspect;
-      drawPiece(foreheadX, foreheadY, tikliW, tikliH, headTiltRad, false);
+      drawCentered(foreheadX, foreheadY, tikliW, tikliH, headTiltRad);
     }
 
     ctx.restore();
@@ -667,7 +748,7 @@ const AiJewelryTryOnModal = ({
         </div>
 
         <div className="p-4 md:p-6 space-y-5">
-          {/* Top bar: Jewelry picture selector + Type selector + Mode toggle */}
+          {/* Top bar: Jewelry picture selector + Extracted Cutout Preview + Type selector */}
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200">
             <div className="flex items-center gap-3 overflow-x-auto">
               <span className="text-xs font-semibold text-gray-600 shrink-0">
@@ -705,6 +786,28 @@ const AiJewelryTryOnModal = ({
                     />
                   </button>
                 ),
+              )}
+
+              {/* Live Extracted Jewelry Cutout Preview */}
+              {jewelryPreviewUrl && (
+                <div className="flex items-center gap-2 pl-2 border-l border-gray-300 shrink-0">
+                  <div
+                    className="w-12 h-12 rounded-lg border border-emerald-500 bg-[repeating-conic-gradient(#f1f5f9_0%_25%,#ffffff_0%_50%)] bg-[length:10px_10px] flex items-center justify-center p-1"
+                    title="AI Extracted Pure Jewelry Cutout"
+                  >
+                    <img
+                      src={jewelryPreviewUrl}
+                      alt="Extracted Jewelry"
+                      className="max-w-full max-h-full object-contain"
+                    />
+                  </div>
+                  <div className="text-[11px] leading-tight">
+                    <p className="font-semibold text-emerald-700">
+                      {isCutoutLoading ? "AI Cutting..." : "AI Cutout Ready"}
+                    </p>
+                    <p className="text-gray-400">Pure Jewelry</p>
+                  </div>
+                </div>
               )}
             </div>
 
@@ -850,18 +953,16 @@ const AiJewelryTryOnModal = ({
             <>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  {renderStyle === "ai_blend" && isLoading ? (
+                  {(renderStyle === "ai_blend" && isLoading) ||
+                  isCutoutLoading ? (
                     <span className="inline-flex items-center gap-2 text-xs font-semibold bg-amber-50 text-amber-800 px-3 py-1.5 rounded-full border border-amber-200">
                       <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-ping" />
-                      AI আপনার মুখ ১০০% লক রেখে জুয়েলারি ব্লেন্ড করছে...
+                      AI প্রোডাক্টের ব্যাকগ্রাউন্ড রিমুভ করে আপনার ছবিতে জুয়েলারি বসাচ্ছে...
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1.5 text-xs font-semibold bg-emerald-50 text-emerald-700 px-3 py-1 rounded-full border border-emerald-200">
                       <Check className="w-3.5 h-3.5" />
                       100% Original Face & Exact Product Jewelry Locked
-                      {renderStyle === "ai_blend" && engineUsed
-                        ? ` (${engineUsed})`
-                        : ""}
                     </span>
                   )}
                 </div>
@@ -948,24 +1049,38 @@ const AiJewelryTryOnModal = ({
               {/* Fine-tune Sliders for Exact Product Mode */}
               {renderStyle === "exact_product" && (
                 <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-gray-700 flex items-center gap-1.5">
                       <Sliders className="w-3.5 h-3.5 text-cyan-700" />
                       Fine-Tune Size, Position & Hand/Bg Cutout
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setScale(1);
-                        setOffsetX(0);
-                        setOffsetY(0);
-                        setBgTolerance(42);
-                      }}
-                      className="text-xs text-gray-500 hover:text-cyan-700 flex items-center gap-1 cursor-pointer"
-                    >
-                      <RotateCcw className="w-3 h-3" />
-                      Reset
-                    </button>
+
+                    <div className="flex items-center gap-3">
+                      {effectiveMode === "earrings" && (
+                        <label className="flex items-center gap-1.5 text-xs text-gray-700 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={splitPair}
+                            onChange={(e) => setSplitPair(e.target.checked)}
+                            className="accent-cyan-700"
+                          />
+                          Split Single Earring from Pair
+                        </label>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setScale(1.15);
+                          setOffsetX(0);
+                          setOffsetY(0);
+                          setSkinSensitivity(38);
+                        }}
+                        className="text-xs text-gray-500 hover:text-cyan-700 flex items-center gap-1 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        Reset
+                      </button>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
@@ -977,7 +1092,7 @@ const AiJewelryTryOnModal = ({
                       <input
                         type="range"
                         min="0.4"
-                        max="2.0"
+                        max="2.5"
                         step="0.05"
                         value={scale}
                         onChange={(e) => setScale(parseFloat(e.target.value))}
@@ -1017,15 +1132,15 @@ const AiJewelryTryOnModal = ({
 
                     <label className="space-y-1">
                       <span className="text-gray-600">
-                        Hand & Background Cutout ({bgTolerance})
+                        Hand & Skin Filter ({skinSensitivity})
                       </span>
                       <input
                         type="range"
-                        min="15"
-                        max="95"
-                        value={bgTolerance}
+                        min="0"
+                        max="85"
+                        value={skinSensitivity}
                         onChange={(e) =>
-                          setBgTolerance(parseInt(e.target.value, 10))
+                          setSkinSensitivity(parseInt(e.target.value, 10))
                         }
                         className="w-full accent-cyan-700"
                       />
