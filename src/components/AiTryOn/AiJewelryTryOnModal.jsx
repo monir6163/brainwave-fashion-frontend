@@ -176,54 +176,28 @@ const prepareCustomerPhoto = (dataUrl, maxDim = 896) =>
   });
 
 const buildClientTryOnPrompt = (resolvedType = "universal", productTitle = "") => {
-  const cleanTitle = productTitle ? ` ("${productTitle}")` : "";
-  const strictLockRules =
-    `CRITICAL RULES: ` +
-    `1. DO NOT zoom in, DO NOT crop, and DO NOT change the camera angle, aspect ratio, or framing of Image 1. The output must show the exact same full view and pose as Image 1. ` +
-    `2. DO NOT change the person's face, eyes, nose, lips, skin tone, facial expression, hair, hands, clothing, or background in Image 1 — keep the person 100% identical to Image 1. ` +
-    `3. Extract ONLY the jewelry item(s) from Image 2 (completely ignore and remove any hand, fingers, mannequin bust, stand, box, price tag, or background in Image 2) and keep the jewelry's exact design, stones, color, and metallic details 100% identical to Image 2.`;
+  const cleanTitle = productTitle ? ` (${productTitle})` : "";
+  const baseLock =
+    `Keep the exact same person, face, pose, clothing, lighting, framing, and background from Image 1 completely unchanged. ` +
+    `Take only the jewelry item from Image 2 (without any hand, mannequin, or stand) preserving its exact shape, color, stones, and metalwork, and make the person in Image 1 wear it realistically with natural shadows and reflections.`;
 
   switch (resolvedType) {
     case "earrings":
-      return (
-        `Edit Image 1 by placing the exact earrings${cleanTitle} from Image 2 onto the visible earlobe(s) of the person in Image 1. ` +
-        strictLockRules
-      );
+      return `The person in Image 1 is now wearing the exact earrings${cleanTitle} from Image 2 hanging naturally on their visible earlobe(s). ${baseLock}`;
     case "necklace_set":
-      return (
-        `Edit Image 1 by placing the exact jewelry set${cleanTitle} from Image 2 onto the person in Image 1: place the necklace/choker naturally around their neck and collarbone, place the matching earrings on their visible earlobe(s), and if a forehead tikli is included in Image 2, place it centered on their forehead. ` +
-        strictLockRules
-      );
+      return `The person in Image 1 is now wearing the exact jewelry set${cleanTitle} from Image 2: the necklace resting naturally around their neck and collarbone, the matching earrings on their visible earlobe(s), and any tikli centered on their forehead. ${baseLock}`;
     case "necklace":
-      return (
-        `Edit Image 1 by placing the exact necklace / pendant / choker${cleanTitle} from Image 2 naturally around the neck and collarbone of the person in Image 1 (and if matching earrings are also present in Image 2, place them on the visible earlobes). ` +
-        strictLockRules
-      );
+      return `The person in Image 1 is now wearing the exact necklace${cleanTitle} from Image 2 resting naturally around their neck and collarbone (plus matching earrings on the visible earlobes if present in Image 2). ${baseLock}`;
     case "bangles":
-      return (
-        `Edit Image 1 by placing the exact bangle / bracelet / wrist jewelry${cleanTitle} from Image 2 naturally onto the person's wrist(s) or forearm in Image 1. ` +
-        strictLockRules
-      );
+      return `The person in Image 1 is now wearing the exact bangles or bracelet${cleanTitle} from Image 2 naturally around their wrist or forearm. ${baseLock}`;
     case "ring":
-      return (
-        `Edit Image 1 by placing the exact finger ring${cleanTitle} from Image 2 naturally onto a visible finger of the person in Image 1. ` +
-        strictLockRules
-      );
+      return `The person in Image 1 is now wearing the exact ring${cleanTitle} from Image 2 naturally on a visible finger. ${baseLock}`;
     case "tikli":
-      return (
-        `Edit Image 1 by placing the exact forehead tikli / maang tikka / headpiece${cleanTitle} from Image 2 naturally onto the person's forehead / hair parting in Image 1. ` +
-        strictLockRules
-      );
+      return `The person in Image 1 is now wearing the exact forehead tikli or maang tikka${cleanTitle} from Image 2 centered naturally on their forehead. ${baseLock}`;
     case "nosering":
-      return (
-        `Edit Image 1 by placing the exact nose ring / nath / nose pin${cleanTitle} from Image 2 naturally onto the person's nose in Image 1. ` +
-        strictLockRules
-      );
+      return `The person in Image 1 is now wearing the exact nose ring or nose pin${cleanTitle} from Image 2 naturally on their nose. ${baseLock}`;
     default:
-      return (
-        `Edit Image 1 by making the person in Image 1 wear the exact jewelry item(s)${cleanTitle} shown in Image 2 on the appropriate body part (neck for necklaces/chokers, earlobes for earrings/jhumkas, forehead for tikli, wrist for bangles/bracelets, finger for rings). ` +
-        strictLockRules
-      );
+      return `The person in Image 1 is now wearing the exact jewelry item${cleanTitle} from Image 2 naturally on the matching body part (earlobes for earrings, neck for necklaces, forehead for tikli, wrist for bangles, finger for rings). ${baseLock}`;
   }
 };
 
@@ -341,7 +315,7 @@ const generateOfficialDirectlyInBrowser = async (
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      data: [galleryInput, prompt, 0, true, 4.0, 28, height, width, false],
+      data: [galleryInput, prompt, 0, true, 4.5, 20, height, width, false],
     }),
   });
   if (!callResp.ok) throw new Error(`${spaceHost} HTTP ${callResp.status}`);
@@ -444,22 +418,6 @@ const AiJewelryTryOnModal = ({
       );
 
       const jewelryB64 = await fetchProductBase64Safe(mediaName);
-
-      try {
-        const directFast = await generateDirectlyInBrowser(
-          photoObj.dataUrl,
-          jewelryB64,
-          prompt,
-        );
-        if (directFast?.image) {
-          setGeneratedPhotoUrl(directFast.image);
-          setEngineUsed(directFast.engine);
-          setIsGenerating(false);
-          return;
-        }
-      } catch (fastErr) {
-        console.warn("Direct fast GPU warning:", fastErr.message);
-      }
 
       for (const host of [
         "qwen-qwen-image-edit-2511",
