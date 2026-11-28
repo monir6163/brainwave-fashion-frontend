@@ -174,6 +174,209 @@ const prepareCustomerPhoto = (dataUrl, maxDim = 896) =>
     img.src = dataUrl;
   });
 
+/**
+ * Direct Browser-to-GPU & Backend Fallback Generative AI Client
+ * 1. First calls the fast GPU Space directly from the customer's browser
+ *    so each customer uses their own residential IP quota (never blocked by
+ *    shared VPS datacenter IP limits!).
+ * 2. Falls back to the backend `/api/v1/ai/try-on` endpoint if needed.
+ */
+const buildClientTryOnPrompt = (resolvedType = "universal", productTitle = "") => {
+  const cleanTitle = productTitle ? ` ("${productTitle}")` : "";
+  const strictLockRules =
+    `CRITICAL RULES: ` +
+    `1. DO NOT zoom in, DO NOT crop, and DO NOT change the camera angle, aspect ratio, or framing of Image 1. The output must show the exact same full view and pose as Image 1. ` +
+    `2. DO NOT change the person's face, eyes, nose, lips, skin tone, facial expression, hair, hands, clothing, or background in Image 1 — keep the person 100% identical to Image 1. ` +
+    `3. Extract ONLY the jewelry item(s) from Image 2 (completely ignore and remove any hand, fingers, mannequin bust, stand, box, price tag, or background in Image 2) and keep the jewelry's exact design, stones, color, and metallic details 100% identical to Image 2.`;
+
+  switch (resolvedType) {
+    case "earrings":
+      return (
+        `Edit Image 1 by placing the exact earrings${cleanTitle} from Image 2 onto the visible earlobe(s) of the person in Image 1. ` +
+        strictLockRules
+      );
+    case "necklace_set":
+      return (
+        `Edit Image 1 by placing the exact jewelry set${cleanTitle} from Image 2 onto the person in Image 1: place the necklace/choker naturally around their neck and collarbone, place the matching earrings on their visible earlobe(s), and if a forehead tikli is included in Image 2, place it centered on their forehead. ` +
+        strictLockRules
+      );
+    case "necklace":
+      return (
+        `Edit Image 1 by placing the exact necklace / pendant / choker${cleanTitle} from Image 2 naturally around the neck and collarbone of the person in Image 1 (and if matching earrings are also present in Image 2, place them on the visible earlobes). ` +
+        strictLockRules
+      );
+    case "bangles":
+      return (
+        `Edit Image 1 by placing the exact bangle / bracelet / wrist jewelry${cleanTitle} from Image 2 naturally onto the person's wrist(s) or forearm in Image 1. ` +
+        strictLockRules
+      );
+    case "ring":
+      return (
+        `Edit Image 1 by placing the exact finger ring${cleanTitle} from Image 2 naturally onto a visible finger of the person in Image 1. ` +
+        strictLockRules
+      );
+    case "tikli":
+      return (
+        `Edit Image 1 by placing the exact forehead tikli / maang tikka / headpiece${cleanTitle} from Image 2 naturally onto the person's forehead / hair parting in Image 1. ` +
+        strictLockRules
+      );
+    case "nosering":
+      return (
+        `Edit Image 1 by placing the exact nose ring / nath / nose pin${cleanTitle} from Image 2 naturally onto the person's nose in Image 1. ` +
+        strictLockRules
+      );
+    default:
+      return (
+        `Edit Image 1 by making the person in Image 1 wear the exact jewelry item(s)${cleanTitle} shown in Image 2 on the appropriate body part (neck for necklaces/chokers, earlobes for earrings/jhumkas, forehead for tikli, wrist for bangles/bracelets, finger for rings). ` +
+        strictLockRules
+      );
+  }
+};
+
+// Fetch product image URL and convert to compressed base64 dataUrl in the browser
+const fetchJewelryAsBase64 = async (url, maxDim = 896) => {
+  const resp = await fetch(url);
+  const blob = await resp.blob();
+  const rawDataUrl = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+  const prepared = await prepareCustomerPhoto(rawDataUrl, maxDim);
+  return prepared.dataUrl;
+};
+
+// Parse Gradio SSE event stream in the browser
+const parseGradioSseText = (sseText) => {
+  const lines = String(sseText || "").split("\n");
+  let lastEvent = "";
+  for (const line of lines) {
+    if (line.startsWith("event:")) {
+      lastEvent = line.replace("event:", "").trim();
+    } else if (line.startsWith("data:")) {
+      const rawData = line.replace("data:", "").trim();
+      if (lastEvent === "complete") {
+        return JSON.parse(rawData);
+      }
+      if (lastEvent === "error") {
+        let errObj = {};
+        try {
+          errObj = JSON.parse(rawData);
+        } catch {}
+        throw new Error(errObj?.error || errObj?.message || rawData || "Gradio GPU error");
+      }
+    }
+  }
+  throw new Error("Stream ended without completion");
+};
+
+// Direct browser call to Qwen-Image-Edit-2511-LoRAs-Fast (uses visitor's own IP quota!)
+const generateDirectlyInBrowser = async (
+  customerDataUrl,
+  jewelryDataUrl,
+  prompt,
+) => {
+  const baseUrl = "https://prithivmlmods-qwen-image-edit-2511-loras-fast.hf.space";
+  const imagesB64Json = JSON.stringify([customerDataUrl, jewelryDataUrl]);
+
+  const callResp = await fetch(`${baseUrl}/gradio_api/call/edit_image`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      data: [
+        imagesB64Json,
+        prompt,
+        "Studio-DeLight",
+        42,
+        true,
+        1.0,
+        4,
+      ],
+    }),
+  });
+
+  if (!callResp.ok) {
+    throw new Error(`Fast GPU returned HTTP ${callResp.status}`);
+  }
+  const { event_id: eventId } = await callResp.json();
+  if (!eventId) throw new Error("Missing event_id from Fast GPU");
+
+  const streamResp = await fetch(
+    `${baseUrl}/gradio_api/call/edit_image/${eventId}`,
+  );
+  const sseText = await streamResp.text();
+  const resultData = parseGradioSseText(sseText);
+  const out = Array.isArray(resultData) ? resultData[0] : resultData;
+  if (out?.image && out.image.startsWith("data:image")) {
+    return {
+      image: out.image,
+      engine: "Qwen-Image-Edit-2511 (Direct Browser GPU)",
+    };
+  }
+  throw new Error(out?.message || "Direct Browser GPU did not return an image");
+};
+
+// Direct browser fallback to Official Qwen-Image-Edit-2511 / 2509
+const generateOfficialDirectlyInBrowser = async (
+  spaceHost,
+  customerDataUrl,
+  jewelryDataUrl,
+  prompt,
+  width = 768,
+  height = 768,
+) => {
+  const baseUrl = `https://${spaceHost}.hf.space`;
+
+  const uploadDataUrl = async (dataUrl, filename) => {
+    const res = await fetch(dataUrl);
+    const blob = await res.blob();
+    const form = new FormData();
+    form.append("files", blob, filename);
+    const up = await fetch(`${baseUrl}/gradio_api/upload`, {
+      method: "POST",
+      body: form,
+    });
+    if (!up.ok) throw new Error(`Upload failed: ${up.status}`);
+    const paths = await up.json();
+    return paths?.[0];
+  };
+
+  const [path1, path2] = await Promise.all([
+    uploadDataUrl(customerDataUrl, "customer.jpg"),
+    uploadDataUrl(jewelryDataUrl, "jewelry.jpg"),
+  ]);
+
+  const galleryInput = [
+    { image: { path: path1, meta: { _type: "gradio.FileData" } }, caption: null },
+    { image: { path: path2, meta: { _type: "gradio.FileData" } }, caption: null },
+  ];
+
+  const callResp = await fetch(`${baseUrl}/gradio_api/call/infer`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      data: [galleryInput, prompt, 0, true, 4.0, 28, height, width, false],
+    }),
+  });
+  if (!callResp.ok) throw new Error(`${spaceHost} HTTP ${callResp.status}`);
+  const { event_id: eventId } = await callResp.json();
+
+  const streamResp = await fetch(`${baseUrl}/gradio_api/call/infer/${eventId}`);
+  const sseText = await streamResp.text();
+  const resultData = parseGradioSseText(sseText);
+  const first = Array.isArray(resultData) ? resultData[0] : resultData;
+  const imgUrl =
+    first?.url ||
+    (first?.path ? `${baseUrl}/gradio_api/file=${first.path}` : null);
+  if (!imgUrl) throw new Error(`No image URL from ${spaceHost}`);
+
+  return {
+    image: imgUrl,
+    engine: `${spaceHost} (Direct Browser GPU)`,
+  };
+};
+
 const AiJewelryTryOnModal = ({
   open,
   onClose,
@@ -189,8 +392,10 @@ const AiJewelryTryOnModal = ({
   const [generatedPhotoUrl, setGeneratedPhotoUrl] = useState(null);
   const [engineUsed, setEngineUsed] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
+  const [isGenerating, setIsGenerating] = useState(false);
 
-  const [generateAiTryOn, { isLoading }] = useGenerateAiTryOnMutation();
+  const [generateAiTryOn] = useGenerateAiTryOnMutation();
+  const isLoading = isGenerating;
 
   const [cameraActive, setCameraActive] = useState(false);
   const videoRef = useRef(null);
@@ -217,8 +422,65 @@ const AiJewelryTryOnModal = ({
     if (!photoObj?.dataUrl) return;
     setErrorMsg("");
     setGeneratedPhotoUrl(null);
+    setIsGenerating(true);
+
+    const resolvedType =
+      selectedMode === "auto" ? inferJewelryMode(product) : selectedMode;
+    const prompt = buildClientTryOnPrompt(
+      resolvedType === "auto" ? "universal" : resolvedType,
+      product?.title || "",
+    );
 
     try {
+      // 1. Try Direct Browser-to-GPU first (uses customer's own residential IP quota, bypasses VPS datacenter blocks!)
+      try {
+        const jewelryUrl = getMedia(mediaName);
+        const jewelryB64 = await fetchJewelryAsBase64(jewelryUrl, 896);
+
+        try {
+          const directFast = await generateDirectlyInBrowser(
+            photoObj.dataUrl,
+            jewelryB64,
+            prompt,
+          );
+          if (directFast?.image) {
+            setGeneratedPhotoUrl(directFast.image);
+            setEngineUsed(directFast.engine);
+            setIsGenerating(false);
+            return;
+          }
+        } catch (fastBrowserErr) {
+          console.warn("Direct Fast GPU fallback:", fastBrowserErr.message);
+        }
+
+        for (const host of [
+          "qwen-qwen-image-edit-2511",
+          "qwen-qwen-image-edit-2509",
+        ]) {
+          try {
+            const directOff = await generateOfficialDirectlyInBrowser(
+              host,
+              photoObj.dataUrl,
+              jewelryB64,
+              prompt,
+              photoObj.width || 768,
+              photoObj.height || 768,
+            );
+            if (directOff?.image) {
+              setGeneratedPhotoUrl(directOff.image);
+              setEngineUsed(directOff.engine);
+              setIsGenerating(false);
+              return;
+            }
+          } catch (offBrowserErr) {
+            console.warn(`Direct ${host} fallback:`, offBrowserErr.message);
+          }
+        }
+      } catch (clientPrepErr) {
+        console.warn("Browser direct prep fallback to backend:", clientPrepErr.message);
+      }
+
+      // 2. Fallback to Backend /api/v1/ai/try-on (Gemini API / Server GPU)
       const res = await generateAiTryOn({
         customerImage: photoObj.dataUrl,
         jewelryImage: mediaName,
@@ -247,6 +509,8 @@ const AiJewelryTryOnModal = ({
         "AI সার্ভার ব্যস্ত আছে, অনুগ্রহ করে আবার Regenerate AI বাটনে ক্লিক করুন।";
       setErrorMsg(msg);
       message.error(msg);
+    } finally {
+      setIsGenerating(false);
     }
   };
 
