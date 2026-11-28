@@ -325,9 +325,11 @@ const generateOfficialDirectlyInBrowser = async (
   const sseText = await streamResp.text();
   const resultData = parseGradioSseText(sseText);
   const first = Array.isArray(resultData) ? resultData[0] : resultData;
+  const galleryItem = Array.isArray(first) ? first[0] : first;
+  const imgObj = galleryItem?.image || galleryItem;
   const imgUrl =
-    first?.url ||
-    (first?.path ? `${baseUrl}/gradio_api/file=${first.path}` : null);
+    imgObj?.url ||
+    (imgObj?.path ? `${baseUrl}/gradio_api/file=${imgObj.path}` : null);
   if (!imgUrl) throw new Error(`No image URL from ${spaceHost}`);
 
   return {
@@ -400,9 +402,11 @@ const generateRapidAioDirectlyInBrowser = async (
   const sseText = await streamResp.text();
   const resultData = parseGradioSseText(sseText);
   const first = Array.isArray(resultData) ? resultData[0] : resultData;
+  const galleryItem = Array.isArray(first) ? first[0] : first;
+  const imgObj = galleryItem?.image || galleryItem;
   const imgUrl =
-    first?.url ||
-    (first?.path ? `${baseUrl}/gradio_api/file=${first.path}` : null);
+    imgObj?.url ||
+    (imgObj?.path ? `${baseUrl}/gradio_api/file=${imgObj.path}` : null);
   if (!imgUrl) throw new Error("No image URL from Rapid-AIO");
 
   return {
