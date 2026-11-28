@@ -336,6 +336,81 @@ const generateOfficialDirectlyInBrowser = async (
   };
 };
 
+const generateRapidAioDirectlyInBrowser = async (
+  customerDataUrl,
+  jewelryDataUrl,
+  prompt,
+) => {
+  const baseUrl =
+    "https://aet256-qwen-image-edit-rapid-aio-loras-experimental.hf.space";
+
+  const uploadDataUrl = async (dataUrl, filename) => {
+    const res = await fetch(dataUrl);
+    const blob = await res.blob();
+    const form = new FormData();
+    form.append("files", blob, filename);
+    const up = await fetch(`${baseUrl}/gradio_api/upload`, {
+      method: "POST",
+      body: form,
+    });
+    if (!up.ok) throw new Error(`Upload failed: ${up.status}`);
+    const paths = await up.json();
+    return paths?.[0];
+  };
+
+  const [path1, path2] = await Promise.all([
+    uploadDataUrl(customerDataUrl, "customer.jpg"),
+    uploadDataUrl(jewelryDataUrl, "jewelry.jpg"),
+  ]);
+
+  const img1Obj = { path: path1, meta: { _type: "gradio.FileData" } };
+  const img2Obj = { path: path2, meta: { _type: "gradio.FileData" } };
+
+  const callResp = await fetch(`${baseUrl}/gradio_api/call/infer`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      data: [
+        img1Obj,
+        img2Obj,
+        [],
+        prompt,
+        "None",
+        42,
+        true,
+        1.0,
+        4,
+        1.0,
+        false,
+        false,
+        false,
+        "8",
+        0.5,
+        "Default",
+        false,
+        false,
+        0.3,
+      ],
+    }),
+  });
+  if (!callResp.ok) throw new Error(`Rapid-AIO HTTP ${callResp.status}`);
+  const { event_id: eventId } = await callResp.json();
+
+  const streamResp = await fetch(`${baseUrl}/gradio_api/call/infer/${eventId}`);
+  const sseText = await streamResp.text();
+  const resultData = parseGradioSseText(sseText);
+  const first = Array.isArray(resultData) ? resultData[0] : resultData;
+  const imgUrl =
+    first?.url ||
+    (first?.path ? `${baseUrl}/gradio_api/file=${first.path}` : null);
+  if (!imgUrl) throw new Error("No image URL from Rapid-AIO");
+
+  return {
+    image: imgUrl,
+    engine: "Qwen-Image-Edit-Rapid-AIO (Direct Browser GPU)",
+  };
+};
+
 const AiJewelryTryOnModal = ({
   open,
   onClose,
@@ -385,6 +460,7 @@ const AiJewelryTryOnModal = ({
 
     try {
       // 1. Call Backend `/api/v1/ai/try-on` first (Hostinger VPS GPU / Gemini / Server GPU)
+      let backendErrMsg = "";
       try {
         const res = await generateAiTryOn({
           customerImage: photoObj.dataUrl,
@@ -406,7 +482,8 @@ const AiJewelryTryOnModal = ({
           return;
         }
       } catch (backendErr) {
-        console.warn("Backend try-on fallback to direct browser GPU:", backendErr?.data?.message || backendErr?.message);
+        backendErrMsg = backendErr?.data?.message || backendErr?.message || "";
+        console.warn("Backend try-on fallback to direct browser GPU:", backendErrMsg);
       }
 
       // 2. Fallback: Direct Browser-to-GPU using CORS-safe product base64 from backend
@@ -443,8 +520,27 @@ const AiJewelryTryOnModal = ({
         }
       }
 
+      try {
+        const directRapid = await generateRapidAioDirectlyInBrowser(
+          photoObj.dataUrl,
+          jewelryB64,
+          prompt,
+        );
+        if (directRapid?.image) {
+          setGeneratedPhotoUrl(directRapid.image);
+          setEngineUsed(directRapid.engine);
+          setIsGenerating(false);
+          return;
+        }
+      } catch (rapidErr) {
+        console.warn("Direct Rapid-AIO warning:", rapidErr.message);
+      }
+
       const fallbackMsg =
-        "AI GPU সার্ভার এই মুহূর্তে ব্যস্ত আছে। Hostinger VPS-এ `vps-ai-service` চালু করুন অথবা `.env`-এ `GEMINI_API_KEY` দিন।";
+        backendErrMsg && backendErrMsg.includes("Gemini API Error")
+          ? `${backendErrMsg} — পাশাপাশি এই মুহূর্তে ফ্রি GPU সার্ভারও ব্যস্ত আছে।`
+          : backendErrMsg ||
+            "AI GPU সার্ভার এই মুহূর্তে ব্যস্ত আছে। Hostinger VPS-এ `vps-ai-service` চালু করুন অথবা `.env`-এ `GEMINI_API_KEY` দিন।";
       setErrorMsg(fallbackMsg);
       message.error(fallbackMsg);
     } catch (err) {
