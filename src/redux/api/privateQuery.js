@@ -218,6 +218,16 @@ export const privateQuery = createApi({
         };
       },
     }),
+    // Self-hosted AI Saree-to-Jewelry Matcher
+    matchSareeJewelry: builder.mutation({
+      query: (body) => {
+        return {
+          url: `/api/v1/ai/saree-match`,
+          method: "POST",
+          body: body,
+        };
+      },
+    }),
   }),
 });
 
@@ -244,4 +254,5 @@ export const {
   useGetCouponByCodeMutation,
   useSaveAbandonedCheckoutMutation,
   useMarkCheckoutConvertedMutation,
+  useMatchSareeJewelryMutation,
 } = privateQuery;

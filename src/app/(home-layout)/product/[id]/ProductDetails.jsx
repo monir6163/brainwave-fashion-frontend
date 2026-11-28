@@ -1,5 +1,6 @@
 "use client";
 
+import AiJewelryTryOnModal from "@/components/AiTryOn/AiJewelryTryOnModal";
 import ProductCard from "@/components/HomeComponent/ProductCard";
 import {
   useAddToWishLIstMutation,
@@ -23,11 +24,14 @@ import { FaCheck, FaEarthAfrica, FaHeart, FaPeopleRoof } from "react-icons/fa6";
 import { IoBagSharp } from "react-icons/io5";
 import { MdLocalOffer } from "react-icons/md";
 import { RiSecurePaymentFill } from "react-icons/ri";
+import { Sparkles } from "lucide-react";
+import Link from "next/link";
 import ProductImg from "./ProductImg";
 
 const ProductDetails = ({ data }) => {
   const [selectedAttribute, setSelectedAttribute] = useState({});
   const [quantity, setQuantity] = useState(1);
+  const [showTryOnModal, setShowTryOnModal] = useState(false);
   const { data: relatedProducts, isLoading } = useRelatedProductQuery(
     data?._id,
     {
@@ -522,6 +526,36 @@ const ProductDetails = ({ data }) => {
                 </span>
               </div>
             )}
+
+            {/* ---- AI Virtual Try-On & AI Saree Matcher buttons ---- */}
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setShowTryOnModal(true)}
+                className="bg-gradient-to-r from-amber-500 to-teal-700 hover:from-amber-600 hover:to-teal-800 text-white px-5 py-2.5 rounded-md flex items-center gap-2 cursor-pointer font-semibold text-sm shadow-sm transition-all"
+              >
+                <Sparkles className="w-4 h-4" />
+                Try It On with AI
+              </button>
+
+              <Link
+                href="/ai-saree-stylist"
+                className="border border-amber-500/70 bg-amber-50/70 hover:bg-amber-100 text-amber-900 px-4 py-2.5 rounded-md flex items-center gap-2 font-medium text-sm transition-colors"
+              >
+                <Sparkles className="w-4 h-4 text-amber-600" />
+                শাড়ির ছবি দিয়ে জুয়েলারি ম্যাচ করুন
+              </Link>
+            </div>
+
+            <AiJewelryTryOnModal
+              open={showTryOnModal}
+              onClose={() => setShowTryOnModal(false)}
+              product={data}
+              mediaList={displayMedia}
+              isOutOfStock={isOutOfStock}
+              onAddToCart={() => handleBuyOrCart("cart")}
+              onBuyNow={() => handleBuyOrCart("buy")}
+            />
 
             {/* ---- Trust badges ---- */}
             <div className="flex flex-col gap-2.5 mt-7 pt-5 border-t border-gray-100">

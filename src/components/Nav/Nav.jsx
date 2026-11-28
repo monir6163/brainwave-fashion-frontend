@@ -6,6 +6,7 @@ import { IoMdSearch } from "react-icons/io";
 import { RiMenu2Fill, RiShoppingCartLine } from "react-icons/ri";
 import Link from "next/link";
 import { FiUser } from "react-icons/fi";
+import { Sparkles } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { message } from "antd";
 import { useAppDispatch, useAppSelector } from "@/redux/hooks";
@@ -219,6 +220,14 @@ const Nav = ({ isOpen, setIsOpen }) => {
             )}
           </div>
           <div className="justify-center items-center gap-5 text-white text-2xl hidden md:flex">
+            <Link
+              href="/ai-saree-stylist"
+              className="bg-amber-400 hover:bg-amber-300 text-slate-900 text-xs font-bold px-3 py-1.5 rounded-full flex items-center gap-1.5 shadow-sm transition-colors shrink-0"
+              title="শাড়ির ছবি দিয়ে AI জুয়েলারি সাজেশন নিন"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-amber-800" />
+              AI Saree Stylist
+            </Link>
             <div
               onClick={() => clickNavItem("cart")}
               className="relative cursor-pointer"
@@ -263,6 +272,13 @@ const Nav = ({ isOpen, setIsOpen }) => {
           <RiMenu2Fill className="text-2xl" />
           <p className="text-sm">Category</p>
         </div>
+        <Link
+          href={"/ai-saree-stylist"}
+          className="flex flex-col items-center relative cursor-pointer text-amber-300 hover:text-amber-200 transition-colors"
+        >
+          <Sparkles className="text-xl" />
+          <p className="text-sm">AI Stylist</p>
+        </Link>
         <div
           onClick={() => clickNavItem("profile")}
           className="flex flex-col items-center relative cursor-pointer hover:text-cyan-200 transition-colors"
