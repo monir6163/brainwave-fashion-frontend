@@ -228,6 +228,16 @@ export const privateQuery = createApi({
         };
       },
     }),
+    // Generative AI Virtual Jewelry Try-On
+    generateAiTryOn: builder.mutation({
+      query: (body) => {
+        return {
+          url: `/api/v1/ai/try-on`,
+          method: "POST",
+          body: body,
+        };
+      },
+    }),
   }),
 });
 
@@ -255,4 +265,5 @@ export const {
   useSaveAbandonedCheckoutMutation,
   useMarkCheckoutConvertedMutation,
   useMatchSareeJewelryMutation,
+  useGenerateAiTryOnMutation,
 } = privateQuery;
