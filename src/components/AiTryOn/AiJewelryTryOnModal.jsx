@@ -1,43 +1,41 @@
 "use client";
 
-import { useGetJewelryCutoutQuery } from "@/redux/api/privateQuery";
+import { useGenerateAiTryOnMutation } from "@/redux/api/privateQuery";
 import getMedia from "@/utils/getMedia";
 import { message } from "antd";
 import {
   Camera,
   Check,
   Download,
-  Move,
-  RotateCcw,
-  Sliders,
+  RefreshCw,
   Sparkles,
   Upload,
   Wand2,
   X,
-  ZoomIn,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { BsCartPlusFill } from "react-icons/bs";
 import { IoBagSharp } from "react-icons/io5";
 
 /**
- * 100% SELF-HOSTED VPS AI JEWELRY VIRTUAL TRY-ON MODAL
- * - Zero external GPU API limits, zero quota errors, zero paid keys required!
- * - Your VPS backend (`/api/v1/ai/jewelry-cutout`) runs C++ `sharp` image
- *   segmentation to remove the background and human hand from the product image
- *   and serves a clean base64 PNG.
- * - The browser runs Google MediaPipe 478-point 3D Face Landmarker locally to
- *   detect the customer's exact earlobes, neck/collarbone, forehead, and 3D head
- *   turn (yaw/tilt) and composites the exact product jewelry with realistic
- *   drop shadows onto the 100% original customer photo.
+ * Generative AI Jewelry Virtual Try-On Modal
+ * Generates a brand-new photorealistic image combining the customer's uploaded/captured
+ * photo + the selected product image so the customer sees how they look wearing the item.
+ *
+ * Execution order:
+ * 1. Backend `/api/v1/ai/try-on` (Hostinger VPS GPU `VPS_AI_URL` / `GEMINI_API_KEY` / Server GPU)
+ * 2. Direct Browser-to-GPU fallback (fetches CORS-safe product base64 via `/api/v1/ai/jewelry-base64`
+ *    and calls Qwen-Image-Edit-2511 using the visitor's own residential IP quota)
  */
 
 const JEWELRY_MODES = [
   { key: "auto", label: "Auto Detect (সব ধরনের জুয়েলারি)" },
-  { key: "earrings", label: "Earrings / Jhumka (কানের দুল / ঝুমকা)" },
   { key: "necklace_set", label: "Full Jewelry Set (হার + কানের দুল সেট)" },
   { key: "necklace", label: "Necklace / Choker / Mala (গলার হার / মালা)" },
-  { key: "tikli", label: "Tikli / Maang Tikka (টিকলি / ঝাপটা)" },
+  { key: "earrings", label: "Earrings / Jhumka (কানের দুল / ঝুমকা)" },
+  { key: "bangles", label: "Bangles / Bracelet (চুড়ি / বালা / ব্রেসলেট)" },
+  { key: "ring", label: "Finger Ring (আংটি)" },
+  { key: "tikli", label: "Tikli / Maang Tikka / Crown (টিকলি / ঝাপটা)" },
   { key: "nosering", label: "Nose Ring / Nath (নথ / নাকফুল)" },
 ];
 
@@ -53,6 +51,39 @@ const inferJewelryMode = (product) => {
     .toLowerCase();
 
   if (
+    text.includes("bangle") ||
+    text.includes("bracelet") ||
+    text.includes("churi") ||
+    text.includes("bala") ||
+    text.includes("mantasha") ||
+    text.includes("cuff") ||
+    text.includes("চুড়ি") ||
+    text.includes("বালা") ||
+    text.includes("ব্রেসলেট") ||
+    text.includes("মানতাশা")
+  ) {
+    return "bangles";
+  }
+
+  if (
+    (text.includes("ring") &&
+      !text.includes("earring") &&
+      !text.includes("ear ring")) ||
+    text.includes("আংটি")
+  ) {
+    return "ring";
+  }
+
+  if (
+    text.includes("nath") ||
+    text.includes("nose") ||
+    text.includes("নথ") ||
+    text.includes("নাকফুল")
+  ) {
+    return "nosering";
+  }
+
+  if (
     text.includes("tikli") ||
     text.includes("tikka") ||
     text.includes("maang") ||
@@ -65,15 +96,6 @@ const inferJewelryMode = (product) => {
     text.includes("মুকুট")
   ) {
     return "tikli";
-  }
-
-  if (
-    text.includes("nath") ||
-    text.includes("nose") ||
-    text.includes("নথ") ||
-    text.includes("নাকফুল")
-  ) {
-    return "nosering";
   }
 
   if (
@@ -103,166 +125,241 @@ const inferJewelryMode = (product) => {
     return "necklace_set";
   }
 
-  return "necklace";
+  if (
+    text.includes("necklace") ||
+    text.includes("choker") ||
+    text.includes("pendant") ||
+    text.includes("locket") ||
+    text.includes("chain") ||
+    text.includes("mala") ||
+    text.includes("haar") ||
+    text.includes("হার") ||
+    text.includes("মালা") ||
+    text.includes("চোকার") ||
+    text.includes("লকেট")
+  ) {
+    return "necklace";
+  }
+
+  return "universal";
 };
 
-const loadImageElement = (src) =>
-  new Promise((resolve, reject) => {
+const prepareCustomerPhoto = (dataUrl, maxDim = 896) =>
+  new Promise((resolve) => {
     const img = new window.Image();
-    if (!src.startsWith("data:")) {
-      img.crossOrigin = "anonymous";
-    }
-    img.onload = () => resolve(img);
-    img.onerror = (err) => reject(err);
-    img.src = src;
+    img.onload = () => {
+      let w = img.naturalWidth || img.width || 768;
+      let h = img.naturalHeight || img.height || 768;
+      if (w > maxDim || h > maxDim) {
+        if (w > h) {
+          h = Math.round((h * maxDim) / w);
+          w = maxDim;
+        } else {
+          w = Math.round((w * maxDim) / h);
+          h = maxDim;
+        }
+      }
+      w = Math.max(512, Math.round(w / 8) * 8);
+      h = Math.max(512, Math.round(h / 8) * 8);
+      const c = document.createElement("canvas");
+      c.width = w;
+      c.height = h;
+      c.getContext("2d").drawImage(img, 0, 0, w, h);
+      resolve({
+        dataUrl: c.toDataURL("image/jpeg", 0.92),
+        width: w,
+        height: h,
+      });
+    };
+    img.onerror = () => resolve({ dataUrl, width: 768, height: 768 });
+    img.src = dataUrl;
   });
 
-/**
- * Fine-tune & auto-crop the VPS cutout PNG in the browser canvas:
- * - For earrings photographed as a pair (two earrings side by side),
- *   isolates one single earring so each ear gets a single earring.
- * - Applies adjustable background/skin tolerance and crops tightly to the
- *   non-transparent jewelry bounds so top-hook alignment is exact.
- */
-const processVpsJewelryCutout = (
-  img,
-  mode = "earrings",
-  cutoutSensitivity = 35,
-  splitPair = true,
-) => {
-  const fullW = img.naturalWidth || img.width || 400;
-  const fullH = img.naturalHeight || img.height || 400;
+const buildClientTryOnPrompt = (resolvedType = "universal", productTitle = "") => {
+  const cleanTitle = productTitle ? ` ("${productTitle}")` : "";
+  const strictLockRules =
+    `CRITICAL RULES: ` +
+    `1. DO NOT zoom in, DO NOT crop, and DO NOT change the camera angle, aspect ratio, or framing of Image 1. The output must show the exact same full view and pose as Image 1. ` +
+    `2. DO NOT change the person's face, eyes, nose, lips, skin tone, facial expression, hair, hands, clothing, or background in Image 1 — keep the person 100% identical to Image 1. ` +
+    `3. Extract ONLY the jewelry item(s) from Image 2 (completely ignore and remove any hand, fingers, mannequin bust, stand, box, price tag, or background in Image 2) and keep the jewelry's exact design, stones, color, and metallic details 100% identical to Image 2.`;
 
-  const isEarringMode = mode === "earrings";
-  const srcW = isEarringMode && splitPair ? Math.round(fullW * 0.53) : fullW;
-  const srcX = isEarringMode && splitPair ? Math.round(fullW * 0.04) : 0;
-
-  const canvas = document.createElement("canvas");
-  canvas.width = srcW;
-  canvas.height = fullH;
-  const ctx = canvas.getContext("2d");
-  ctx.drawImage(img, srcX, 0, srcW, fullH, 0, 0, srcW, fullH);
-
-  try {
-    const imgData = ctx.getImageData(0, 0, srcW, fullH);
-    const d = imgData.data;
-
-    let minX = srcW,
-      minY = fullH,
-      maxX = 0,
-      maxY = 0;
-    let visiblePixels = 0;
-
-    // Sample corner pixels in case raw image was loaded
-    const bgR = d[0],
-      bgG = d[1],
-      bgB = d[2];
-
-    for (let y = 0; y < fullH; y++) {
-      for (let x = 0; x < srcW; x++) {
-        const i = (y * srcW + x) * 4;
-        if (d[i + 3] < 25) continue;
-
-        const r = d[i];
-        const g = d[i + 1];
-        const b = d[i + 2];
-
-        if (cutoutSensitivity > 0) {
-          const maxC = Math.max(r, g, b);
-          const minC = Math.min(r, g, b);
-          const sat = maxC === 0 ? 0 : (maxC - minC) / maxC;
-
-          const distCorner = Math.sqrt(
-            (r - bgR) ** 2 + (g - bgG) ** 2 + (b - bgB) ** 2,
-          );
-
-          const isGoldOrGem =
-            (r > 145 && g > 105 && b < 95 && sat > 0.34) ||
-            sat > 0.44 ||
-            (r > 210 && g > 195 && b > 175 && distCorner > 40);
-
-          const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
-          const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
-          const isSkin =
-            !isGoldOrGem &&
-            cr >= 136 &&
-            cr <= 172 &&
-            cb >= 84 &&
-            cb <= 125 &&
-            sat >= 0.14 &&
-            sat <= 0.41 &&
-            r > g &&
-            g > b;
-
-          if (
-            (!isGoldOrGem && distCorner < cutoutSensitivity) ||
-            isSkin ||
-            (r > 238 && g > 238 && b > 238)
-          ) {
-            d[i + 3] = 0;
-            continue;
-          }
-        }
-
-        if (d[i + 3] > 35) {
-          visiblePixels++;
-          if (x < minX) minX = x;
-          if (x > maxX) maxX = x;
-          if (y < minY) minY = y;
-          if (y > maxY) maxY = y;
-        }
-      }
-    }
-
-    if (visiblePixels > 60) {
-      ctx.putImageData(imgData, 0, 0);
-      if (maxX > minX + 10 && maxY > minY + 10) {
-        const pad = 4;
-        const cx = Math.max(0, minX - pad);
-        const cy = Math.max(0, minY - pad);
-        const cw = Math.min(srcW - cx, maxX - minX + pad * 2);
-        const ch = Math.min(fullH - cy, maxY - minY + pad * 2);
-        const cropped = document.createElement("canvas");
-        cropped.width = cw;
-        cropped.height = ch;
-        cropped
-          .getContext("2d")
-          .drawImage(canvas, cx, cy, cw, ch, 0, 0, cw, ch);
-        return cropped;
-      }
-    }
-  } catch (e) {
-    console.warn("Cutout canvas processing warning:", e);
+  switch (resolvedType) {
+    case "earrings":
+      return (
+        `Edit Image 1 by placing the exact earrings${cleanTitle} from Image 2 onto the visible earlobe(s) of the person in Image 1. ` +
+        strictLockRules
+      );
+    case "necklace_set":
+      return (
+        `Edit Image 1 by placing the exact jewelry set${cleanTitle} from Image 2 onto the person in Image 1: place the necklace/choker naturally around their neck and collarbone, place the matching earrings on their visible earlobe(s), and if a forehead tikli is included in Image 2, place it centered on their forehead. ` +
+        strictLockRules
+      );
+    case "necklace":
+      return (
+        `Edit Image 1 by placing the exact necklace / pendant / choker${cleanTitle} from Image 2 naturally around the neck and collarbone of the person in Image 1 (and if matching earrings are also present in Image 2, place them on the visible earlobes). ` +
+        strictLockRules
+      );
+    case "bangles":
+      return (
+        `Edit Image 1 by placing the exact bangle / bracelet / wrist jewelry${cleanTitle} from Image 2 naturally onto the person's wrist(s) or forearm in Image 1. ` +
+        strictLockRules
+      );
+    case "ring":
+      return (
+        `Edit Image 1 by placing the exact finger ring${cleanTitle} from Image 2 naturally onto a visible finger of the person in Image 1. ` +
+        strictLockRules
+      );
+    case "tikli":
+      return (
+        `Edit Image 1 by placing the exact forehead tikli / maang tikka / headpiece${cleanTitle} from Image 2 naturally onto the person's forehead / hair parting in Image 1. ` +
+        strictLockRules
+      );
+    case "nosering":
+      return (
+        `Edit Image 1 by placing the exact nose ring / nath / nose pin${cleanTitle} from Image 2 naturally onto the person's nose in Image 1. ` +
+        strictLockRules
+      );
+    default:
+      return (
+        `Edit Image 1 by making the person in Image 1 wear the exact jewelry item(s)${cleanTitle} shown in Image 2 on the appropriate body part (neck for necklaces/chokers, earlobes for earrings/jhumkas, forehead for tikli, wrist for bangles/bracelets, finger for rings). ` +
+        strictLockRules
+      );
   }
-  return canvas;
 };
 
-// Singleton promise for MediaPipe 3D FaceLandmarker
-let faceLandmarkerPromise = null;
-const getFaceLandmarker = async () => {
-  if (typeof window === "undefined") return null;
-  if (faceLandmarkerPromise) return faceLandmarkerPromise;
+const parseGradioSseText = (sseText) => {
+  const lines = String(sseText || "").split("\n");
+  let lastEvent = "";
+  for (const line of lines) {
+    if (line.startsWith("event:")) {
+      lastEvent = line.replace("event:", "").trim();
+    } else if (line.startsWith("data:")) {
+      const rawData = line.replace("data:", "").trim();
+      if (lastEvent === "complete") {
+        return JSON.parse(rawData);
+      }
+      if (lastEvent === "error") {
+        let errObj = {};
+        try {
+          errObj = JSON.parse(rawData);
+        } catch {}
+        throw new Error(
+          errObj?.error || errObj?.message || rawData || "Gradio GPU error",
+        );
+      }
+    }
+  }
+  throw new Error("Stream ended without completion");
+};
 
-  faceLandmarkerPromise = (async () => {
-    const vision = await import(
-      /* webpackIgnore: true */
-      "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs"
-    );
-    const { FaceLandmarker, FilesetResolver } = vision;
-    const filesetResolver = await FilesetResolver.forVisionTasks(
-      "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm",
-    );
-    return await FaceLandmarker.createFromOptions(filesetResolver, {
-      baseOptions: {
-        modelAssetPath:
-          "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
-      },
-      runningMode: "IMAGE",
-      numFaces: 1,
+const fetchProductBase64Safe = async (mediaName) => {
+  const baseUrl =
+    process.env.NEXT_PUBLIC_BASE_URL || "http://localhost:5221/api/v1";
+  const apiBase = baseUrl.replace(/\/api\/v1\/?$/, "");
+  const resp = await fetch(
+    `${apiBase}/api/v1/ai/jewelry-base64?name=${encodeURIComponent(mediaName)}`,
+  );
+  const json = await resp.json();
+  if (json?.success && json?.image) {
+    return json.image;
+  }
+  throw new Error("Failed to fetch product base64");
+};
+
+const generateDirectlyInBrowser = async (
+  customerDataUrl,
+  jewelryDataUrl,
+  prompt,
+) => {
+  const baseUrl = "https://prithivmlmods-qwen-image-edit-2511-loras-fast.hf.space";
+  const imagesB64Json = JSON.stringify([customerDataUrl, jewelryDataUrl]);
+
+  const callResp = await fetch(`${baseUrl}/gradio_api/call/edit_image`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      data: [imagesB64Json, prompt, "Studio-DeLight", 42, true, 1.0, 4],
+    }),
+  });
+
+  if (!callResp.ok) {
+    throw new Error(`Fast GPU HTTP ${callResp.status}`);
+  }
+  const { event_id: eventId } = await callResp.json();
+  if (!eventId) throw new Error("Missing event_id from Fast GPU");
+
+  const streamResp = await fetch(
+    `${baseUrl}/gradio_api/call/edit_image/${eventId}`,
+  );
+  const sseText = await streamResp.text();
+  const resultData = parseGradioSseText(sseText);
+  const out = Array.isArray(resultData) ? resultData[0] : resultData;
+  if (out?.image && out.image.startsWith("data:image")) {
+    return {
+      image: out.image,
+      engine: "Qwen-Image-Edit-2511 (Direct Browser GPU)",
+    };
+  }
+  throw new Error(out?.message || "Direct Browser GPU did not return an image");
+};
+
+const generateOfficialDirectlyInBrowser = async (
+  spaceHost,
+  customerDataUrl,
+  jewelryDataUrl,
+  prompt,
+  width = 768,
+  height = 768,
+) => {
+  const baseUrl = `https://${spaceHost}.hf.space`;
+
+  const uploadDataUrl = async (dataUrl, filename) => {
+    const res = await fetch(dataUrl);
+    const blob = await res.blob();
+    const form = new FormData();
+    form.append("files", blob, filename);
+    const up = await fetch(`${baseUrl}/gradio_api/upload`, {
+      method: "POST",
+      body: form,
     });
-  })();
+    if (!up.ok) throw new Error(`Upload failed: ${up.status}`);
+    const paths = await up.json();
+    return paths?.[0];
+  };
 
-  return faceLandmarkerPromise;
+  const [path1, path2] = await Promise.all([
+    uploadDataUrl(customerDataUrl, "customer.jpg"),
+    uploadDataUrl(jewelryDataUrl, "jewelry.jpg"),
+  ]);
+
+  const galleryInput = [
+    { image: { path: path1, meta: { _type: "gradio.FileData" } }, caption: null },
+    { image: { path: path2, meta: { _type: "gradio.FileData" } }, caption: null },
+  ];
+
+  const callResp = await fetch(`${baseUrl}/gradio_api/call/infer`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      data: [galleryInput, prompt, 0, true, 4.0, 28, height, width, false],
+    }),
+  });
+  if (!callResp.ok) throw new Error(`${spaceHost} HTTP ${callResp.status}`);
+  const { event_id: eventId } = await callResp.json();
+
+  const streamResp = await fetch(`${baseUrl}/gradio_api/call/infer/${eventId}`);
+  const sseText = await streamResp.text();
+  const resultData = parseGradioSseText(sseText);
+  const first = Array.isArray(resultData) ? resultData[0] : resultData;
+  const imgUrl =
+    first?.url ||
+    (first?.path ? `${baseUrl}/gradio_api/file=${first.path}` : null);
+  if (!imgUrl) throw new Error(`No image URL from ${spaceHost}`);
+
+  return {
+    image: imgUrl,
+    engine: `${spaceHost} (Direct Browser GPU)`,
+  };
 };
 
 const AiJewelryTryOnModal = ({
@@ -276,75 +373,23 @@ const AiJewelryTryOnModal = ({
 }) => {
   const [selectedMediaIdx, setSelectedMediaIdx] = useState(0);
   const [mode, setMode] = useState("auto");
-  const [userPhotoUrl, setUserPhotoUrl] = useState(null);
-  const [userImgEl, setUserImgEl] = useState(null);
-  const [jewelryCanvas, setJewelryCanvas] = useState(null);
-  const [jewelryPreviewUrl, setJewelryPreviewUrl] = useState(null);
-  const [landmarks, setLandmarks] = useState(null);
-  const [detectState, setDetectState] = useState("idle"); // idle | analyzing | detected | manual
+  const [userPhoto, setUserPhoto] = useState(null);
+  const [generatedPhotoUrl, setGeneratedPhotoUrl] = useState(null);
+  const [engineUsed, setEngineUsed] = useState("");
+  const [errorMsg, setErrorMsg] = useState("");
+  const [isGenerating, setIsGenerating] = useState(false);
 
-  // Fine-tune controls
-  const [scale, setScale] = useState(1.1);
-  const [offsetX, setOffsetX] = useState(0);
-  const [offsetY, setOffsetY] = useState(0);
-  const [cutoutSensitivity, setCutoutSensitivity] = useState(0);
-  const [splitPair, setSplitPair] = useState(false);
-
-  const activeMediaName =
-    mediaList?.[selectedMediaIdx]?.name || product?.media?.[0]?.name || "";
-
-  const effectiveMode = mode === "auto" ? inferJewelryMode(product) : mode;
-
-  // 100% Local VPS In-Process ONNX + C++ Sharp Cutout Query (Zero external API limits!)
-  const { data: vpsCutoutData, isFetching: isCutoutLoading } =
-    useGetJewelryCutoutQuery(
-      { name: activeMediaName, mode: effectiveMode },
-      {
-        skip: !open || !activeMediaName,
-      },
-    );
+  const [generateAiTryOn] = useGenerateAiTryOnMutation();
+  const isLoading = isGenerating;
 
   const [cameraActive, setCameraActive] = useState(false);
   const videoRef = useRef(null);
   const streamRef = useRef(null);
-  const outputCanvasRef = useRef(null);
 
-  // Build isolated jewelry piece whenever VPS cutout response arrives or user tweaks settings
-  useEffect(() => {
-    if (!open) return;
-    const srcUrl = vpsCutoutData?.image || getMedia(activeMediaName);
-    if (!srcUrl) return;
+  const effectiveMode = mode === "auto" ? inferJewelryMode(product) : mode;
 
-    let cancelled = false;
-    loadImageElement(srcUrl)
-      .then((img) => {
-        if (cancelled) return;
-        const processed = processVpsJewelryCutout(
-          img,
-          effectiveMode,
-          cutoutSensitivity,
-          splitPair,
-        );
-        setJewelryCanvas(processed);
-        try {
-          setJewelryPreviewUrl(processed.toDataURL("image/png"));
-        } catch {
-          setJewelryPreviewUrl(srcUrl);
-        }
-      })
-      .catch(() => {});
-
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    open,
-    vpsCutoutData,
-    activeMediaName,
-    effectiveMode,
-    cutoutSensitivity,
-    splitPair,
-  ]);
+  const activeMediaName =
+    mediaList?.[selectedMediaIdx]?.name || product?.media?.[0]?.name || "";
 
   useEffect(() => {
     if (!open && streamRef.current) {
@@ -354,199 +399,113 @@ const AiJewelryTryOnModal = ({
     }
   }, [open]);
 
-  const handlePhotoReady = async (rawDataUrl) => {
-    setUserPhotoUrl(rawDataUrl);
-    setDetectState("analyzing");
-    setScale(1.1);
-    setOffsetX(0);
-    setOffsetY(0);
+  const runGenerativeTryOn = async (
+    photoObj,
+    mediaName = activeMediaName,
+    selectedMode = effectiveMode,
+  ) => {
+    if (!photoObj?.dataUrl) return;
+    setErrorMsg("");
+    setGeneratedPhotoUrl(null);
+    setIsGenerating(true);
 
     try {
-      const img = await loadImageElement(rawDataUrl);
-      setUserImgEl(img);
+      // 1. Call Backend `/api/v1/ai/try-on` first (Hostinger VPS GPU / Gemini / Server GPU)
+      try {
+        const res = await generateAiTryOn({
+          customerImage: photoObj.dataUrl,
+          jewelryImage: mediaName,
+          mode: selectedMode,
+          productId: product?._id || "",
+          productTitle: product?.title || "",
+          categoryName: product?.category?.name || "",
+          subCategoryName: product?.subCategory?.name || "",
+          tags: product?.tags || [],
+          width: photoObj.width || 768,
+          height: photoObj.height || 768,
+        }).unwrap();
 
-      const landmarker = await getFaceLandmarker();
-      if (landmarker) {
-        const result = landmarker.detect(img);
-        if (result?.faceLandmarks?.length > 0) {
-          setLandmarks(result.faceLandmarks[0]);
-          setDetectState("detected");
+        if (res?.success && res?.image) {
+          setGeneratedPhotoUrl(res.image);
+          setEngineUsed(res.engine || "VPS Generative AI");
+          setIsGenerating(false);
           return;
         }
+      } catch (backendErr) {
+        console.warn("Backend try-on fallback to direct browser GPU:", backendErr?.data?.message || backendErr?.message);
       }
-      setLandmarks(null);
-      setDetectState("manual");
-    } catch (e) {
-      console.warn("Face landmark detection fallback:", e);
-      setLandmarks(null);
-      setDetectState("manual");
+
+      // 2. Fallback: Direct Browser-to-GPU using CORS-safe product base64 from backend
+      const resolvedType =
+        selectedMode === "auto" ? inferJewelryMode(product) : selectedMode;
+      const prompt = buildClientTryOnPrompt(
+        resolvedType === "auto" ? "universal" : resolvedType,
+        product?.title || "",
+      );
+
+      const jewelryB64 = await fetchProductBase64Safe(mediaName);
+
+      try {
+        const directFast = await generateDirectlyInBrowser(
+          photoObj.dataUrl,
+          jewelryB64,
+          prompt,
+        );
+        if (directFast?.image) {
+          setGeneratedPhotoUrl(directFast.image);
+          setEngineUsed(directFast.engine);
+          setIsGenerating(false);
+          return;
+        }
+      } catch (fastErr) {
+        console.warn("Direct fast GPU warning:", fastErr.message);
+      }
+
+      for (const host of [
+        "qwen-qwen-image-edit-2511",
+        "qwen-qwen-image-edit-2509",
+      ]) {
+        try {
+          const directOff = await generateOfficialDirectlyInBrowser(
+            host,
+            photoObj.dataUrl,
+            jewelryB64,
+            prompt,
+            photoObj.width || 768,
+            photoObj.height || 768,
+          );
+          if (directOff?.image) {
+            setGeneratedPhotoUrl(directOff.image);
+            setEngineUsed(directOff.engine);
+            setIsGenerating(false);
+            return;
+          }
+        } catch (offErr) {
+          console.warn(`Direct ${host} warning:`, offErr.message);
+        }
+      }
+
+      const fallbackMsg =
+        "AI GPU সার্ভার এই মুহূর্তে ব্যস্ত আছে। Hostinger VPS-এ `vps-ai-service` চালু করুন অথবা `.env`-এ `GEMINI_API_KEY` দিন।";
+      setErrorMsg(fallbackMsg);
+      message.error(fallbackMsg);
+    } catch (err) {
+      const msg =
+        err?.data?.message ||
+        err?.message ||
+        "AI ছবি জেনারেট করতে পারেনি, আবার চেষ্টা করুন।";
+      setErrorMsg(msg);
+      message.error(msg);
+    } finally {
+      setIsGenerating(false);
     }
   };
 
-  // Render composite output onto the 100% untouched customer image
-  useEffect(() => {
-    if (!userImgEl || !outputCanvasRef.current) return;
-    const canvas = outputCanvasRef.current;
-    const ctx = canvas.getContext("2d");
-
-    const W = userImgEl.naturalWidth || userImgEl.width || 600;
-    const H = userImgEl.naturalHeight || userImgEl.height || 600;
-    canvas.width = W;
-    canvas.height = H;
-
-    // 1. Draw 100% original customer photo
-    ctx.clearRect(0, 0, W, H);
-    ctx.drawImage(userImgEl, 0, 0, W, H);
-
-    if (!jewelryCanvas) return;
-
-    const jW = jewelryCanvas.width;
-    const jH = jewelryCanvas.height;
-    const jAspect = jH / (jW || 1);
-
-    let headTiltRad = 0;
-    let faceWidth = W * 0.34;
-    let showLeftEar = true;
-    let showRightEar = true;
-
-    if (landmarks && landmarks.length > 454) {
-      const leftEar = landmarks[234];
-      const rightEar = landmarks[454];
-      const noseTip = landmarks[1];
-
-      const dx = (rightEar.x - leftEar.x) * W;
-      const dy = (rightEar.y - leftEar.y) * H;
-      faceWidth = Math.sqrt(dx * dx + dy * dy);
-      headTiltRad = Math.atan2(dy, dx);
-
-      // Head yaw check: if head is turned sideways, hide the occluded ear behind hair/face
-      if (noseTip) {
-        const distLeft = Math.abs(noseTip.x - leftEar.x);
-        const distRight = Math.abs(rightEar.x - noseTip.x);
-        const totalSpan = distLeft + distRight || 0.001;
-        if (distLeft / totalSpan < 0.27) showLeftEar = false;
-        if (distRight / totalSpan < 0.27) showRightEar = false;
-      }
-    }
-
-    ctx.save();
-    ctx.shadowColor = "rgba(0, 0, 0, 0.45)";
-    ctx.shadowBlur = Math.max(5, W * 0.013);
-    ctx.shadowOffsetY = Math.max(2, H * 0.006);
-
-    const drawHangingFromHook = (
-      hookX,
-      hookY,
-      drawW,
-      drawH,
-      angleRad,
-      flipX = false,
-    ) => {
-      ctx.save();
-      ctx.translate(hookX + (offsetX / 100) * W, hookY + (offsetY / 100) * H);
-      ctx.rotate(angleRad);
-      if (flipX) ctx.scale(-1, 1);
-      // Top hook sits at the earlobe; body of the earring hangs downward
-      ctx.drawImage(jewelryCanvas, -drawW / 2, -drawH * 0.07, drawW, drawH);
-      ctx.restore();
-    };
-
-    const drawCentered = (cx, cy, drawW, drawH, angleRad) => {
-      ctx.save();
-      ctx.translate(cx + (offsetX / 100) * W, cy + (offsetY / 100) * H);
-      ctx.rotate(angleRad);
-      ctx.drawImage(jewelryCanvas, -drawW / 2, -drawH / 2, drawW, drawH);
-      ctx.restore();
-    };
-
-    if (effectiveMode === "earrings") {
-      let leftHookX = W * 0.26,
-        leftHookY = H * 0.49;
-      let rightHookX = W * 0.74,
-        rightHookY = H * 0.49;
-
-      if (landmarks && landmarks[234] && landmarks[454]) {
-        const lTragion = landmarks[234];
-        const lLobe = landmarks[177] || landmarks[137] || lTragion;
-        const rTragion = landmarks[454];
-        const rLobe = landmarks[401] || landmarks[366] || rTragion;
-
-        leftHookX = ((lTragion.x + lLobe.x) / 2) * W - faceWidth * 0.04;
-        leftHookY = ((lTragion.y + lLobe.y) / 2) * H + faceWidth * 0.04;
-
-        rightHookX = ((rTragion.x + rLobe.x) / 2) * W + faceWidth * 0.04;
-        rightHookY = ((rTragion.y + rLobe.y) / 2) * H + faceWidth * 0.04;
-      }
-
-      const earW = faceWidth * 0.28 * scale;
-      const earH = Math.min(faceWidth * 0.72 * scale, earW * jAspect);
-
-      if (showLeftEar) {
-        drawHangingFromHook(
-          leftHookX,
-          leftHookY,
-          earW,
-          earH,
-          headTiltRad * 0.35,
-          false,
-        );
-      }
-      if (showRightEar) {
-        drawHangingFromHook(
-          rightHookX,
-          rightHookY,
-          earW,
-          earH,
-          headTiltRad * 0.35,
-          true,
-        );
-      }
-    } else if (
-      effectiveMode === "necklace" ||
-      effectiveMode === "necklace_set"
-    ) {
-      let neckX = W * 0.5;
-      let neckY = H * 0.73;
-      if (landmarks && landmarks[152]) {
-        const chin = landmarks[152];
-        neckX = chin.x * W;
-        neckY = chin.y * H + faceWidth * 0.42;
-      }
-      const targetW = faceWidth * 1.18 * scale;
-      const targetH = targetW * jAspect;
-      drawCentered(neckX, neckY, targetW, targetH, headTiltRad);
-    } else if (effectiveMode === "tikli") {
-      let foreheadX = W * 0.5;
-      let foreheadY = H * 0.24;
-      if (landmarks && landmarks[10]) {
-        foreheadX = landmarks[10].x * W;
-        foreheadY = landmarks[10].y * H - faceWidth * 0.04;
-      }
-      const tikliW = faceWidth * 0.28 * scale;
-      const tikliH = tikliW * jAspect;
-      drawCentered(foreheadX, foreheadY, tikliW, tikliH, headTiltRad);
-    } else if (effectiveMode === "nosering") {
-      let noseX = W * 0.52;
-      let noseY = H * 0.48;
-      if (landmarks && landmarks[98]) {
-        noseX = landmarks[98].x * W;
-        noseY = landmarks[98].y * H;
-      }
-      const noseW = faceWidth * 0.18 * scale;
-      const noseH = noseW * jAspect;
-      drawCentered(noseX, noseY, noseW, noseH, headTiltRad);
-    }
-
-    ctx.restore();
-  }, [
-    userImgEl,
-    jewelryCanvas,
-    landmarks,
-    effectiveMode,
-    scale,
-    offsetX,
-    offsetY,
-  ]);
+  const handlePhotoReady = async (rawDataUrl) => {
+    const prepared = await prepareCustomerPhoto(rawDataUrl, 896);
+    setUserPhoto(prepared);
+    runGenerativeTryOn(prepared, activeMediaName, effectiveMode);
+  };
 
   const handleFileUpload = (e) => {
     const file = e.target.files?.[0];
@@ -602,10 +561,10 @@ const AiJewelryTryOnModal = ({
   };
 
   const downloadTryOnImage = () => {
-    if (!outputCanvasRef.current) return;
+    if (!generatedPhotoUrl) return;
     const link = document.createElement("a");
     link.download = `${product?.title || "jewelry"}-ai-tryon.png`;
-    link.href = outputCanvasRef.current.toDataURL("image/png");
+    link.href = generatedPhotoUrl;
     link.click();
   };
 
@@ -626,10 +585,10 @@ const AiJewelryTryOnModal = ({
             <Sparkles className="w-5 h-5 text-amber-300" />
             <div>
               <h2 className="font-bold text-base md:text-lg leading-tight">
-                Self-Hosted VPS AI Jewelry Try-On (Unlimited)
+                Generative AI Virtual Jewelry Try-On
               </h2>
               <p className="text-[11px] md:text-xs text-cyan-100">
-                আপনার VPS সার্ভার থেকে ১০০% অরিজিনাল চেহারা ও প্রোডাক্ট অপরিবর্তিত রেখে তাৎক্ষণিক জুয়েলারি ট্রাই-অন
+                নিজের ছবি আপলোড করুন — AI আপনার চেহারা ও প্রোডাক্টের ডিজাইন ঠিক রেখে রিয়েলিস্টিকভাবে গয়না পরিয়ে নতুন ছবি তৈরি করবে
               </p>
             </div>
           </div>
@@ -642,8 +601,8 @@ const AiJewelryTryOnModal = ({
         </div>
 
         <div className="p-4 md:p-6 space-y-5">
-          {/* Top bar: Jewelry picture selector + Extracted Cutout Preview + Type selector */}
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200">
+          {/* Top bar: Jewelry picture selector + Type selector */}
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-slate-50 p-3 rounded-xl border border-slate-200">
             <div className="flex items-center gap-3 overflow-x-auto">
               <span className="text-xs font-semibold text-gray-600 shrink-0">
                 Select Product Pic:
@@ -653,7 +612,12 @@ const AiJewelryTryOnModal = ({
                   <button
                     key={m?._id || idx}
                     type="button"
-                    onClick={() => setSelectedMediaIdx(idx)}
+                    onClick={() => {
+                      setSelectedMediaIdx(idx);
+                      if (userPhoto && !isLoading) {
+                        runGenerativeTryOn(userPhoto, m.name, effectiveMode);
+                      }
+                    }}
                     className={`relative w-12 h-12 rounded-lg overflow-hidden border-2 shrink-0 transition-all cursor-pointer ${
                       selectedMediaIdx === idx
                         ? "border-cyan-700 ring-2 ring-cyan-500/40 scale-105"
@@ -668,28 +632,6 @@ const AiJewelryTryOnModal = ({
                   </button>
                 ),
               )}
-
-              {/* Live VPS Extracted Jewelry Cutout Preview */}
-              {jewelryPreviewUrl && (
-                <div className="flex items-center gap-2 pl-2 border-l border-gray-300 shrink-0">
-                  <div
-                    className="w-12 h-12 rounded-lg border border-emerald-500 bg-[repeating-conic-gradient(#f1f5f9_0%_25%,#ffffff_0%_50%)] bg-[length:10px_10px] flex items-center justify-center p-1"
-                    title="VPS Extracted Pure Jewelry Cutout"
-                  >
-                    <img
-                      src={jewelryPreviewUrl}
-                      alt="Extracted Jewelry"
-                      className="max-w-full max-h-full object-contain"
-                    />
-                  </div>
-                  <div className="text-[11px] leading-tight">
-                    <p className="font-semibold text-emerald-700">
-                      {isCutoutLoading ? "VPS Cutting..." : "VPS Cutout Ready"}
-                    </p>
-                    <p className="text-gray-400">No Limit</p>
-                  </div>
-                </div>
-              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -698,8 +640,16 @@ const AiJewelryTryOnModal = ({
               </span>
               <select
                 value={mode}
-                onChange={(e) => setMode(e.target.value)}
-                className="text-xs border border-gray-300 rounded-lg px-2.5 py-1.5 bg-white text-gray-800 outline-none focus:border-cyan-700"
+                onChange={(e) => {
+                  const nextMode = e.target.value;
+                  setMode(nextMode);
+                  const resolved =
+                    nextMode === "auto" ? inferJewelryMode(product) : nextMode;
+                  if (userPhoto && !isLoading) {
+                    runGenerativeTryOn(userPhoto, activeMediaName, resolved);
+                  }
+                }}
+                className="text-xs md:text-sm border border-gray-300 rounded-lg px-2.5 py-1.5 bg-white text-gray-800 outline-none focus:border-cyan-700"
               >
                 {JEWELRY_MODES.map((m) => (
                   <option key={m.key} value={m.key}>
@@ -711,7 +661,7 @@ const AiJewelryTryOnModal = ({
           </div>
 
           {/* Upload / Camera Trigger when no photo yet */}
-          {!userPhotoUrl && !cameraActive && (
+          {!userPhoto && !cameraActive && (
             <div className="border-2 border-dashed border-cyan-600/40 bg-cyan-50/40 rounded-2xl p-6 md:p-10 text-center space-y-4">
               <div className="w-14 h-14 rounded-full bg-cyan-100 text-cyan-700 flex items-center justify-center mx-auto">
                 <Wand2 className="w-7 h-7" />
@@ -721,11 +671,11 @@ const AiJewelryTryOnModal = ({
                   আপনার একটি পরিষ্কার ছবি আপলোড করুন
                 </h3>
                 <p className="text-xs md:text-sm text-gray-500 max-w-md mx-auto mt-1">
-                  আপনার নিজস্ব VPS সার্ভার প্রোডাক্টের ছবি থেকে ব্যাকগ্রাউন্ড ও হাত রিমুভ করে শুধু{" "}
+                  Generative AI আপনার ছবির ফ্রেম ও চেহারা অপরিবর্তিত রেখে{" "}
                   <span className="font-semibold text-cyan-800">
                     {product?.title}
                   </span>{" "}
-                  আপনার ছবিতে সাথে সাথে বসিয়ে দেখাবে (কোনো লিমিট ছাড়া)।
+                  কানে/গলায়/হাতে রিয়েলিস্টিকভাবে বসিয়ে নতুন ছবি তৈরি করবে।
                 </p>
               </div>
               <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
@@ -786,25 +736,50 @@ const AiJewelryTryOnModal = ({
             </div>
           )}
 
-          {/* Side-by-Side Comparison: Original vs Self-Hosted VPS Result */}
-          {userPhotoUrl && (
+          {/* Side-by-Side Comparison: Original vs Full Generative AI Result */}
+          {userPhoto && (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  {detectState === "analyzing" || isCutoutLoading ? (
+                  {isLoading && (
                     <span className="inline-flex items-center gap-2 text-xs font-semibold bg-amber-50 text-amber-800 px-3 py-1.5 rounded-full border border-amber-200">
                       <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-ping" />
-                      VPS সার্ভার জুয়েলারি কাটআউট ও মুখের পয়েন্ট শনাক্ত করছে...
+                      Generative AI আপনার চেহারা ও প্রোডাক্ট ঠিক রেখে রিয়েলিস্টিক ছবি তৈরি করছে...
                     </span>
-                  ) : (
+                  )}
+                  {!isLoading && generatedPhotoUrl && (
                     <span className="inline-flex items-center gap-1.5 text-xs font-semibold bg-emerald-50 text-emerald-700 px-3 py-1 rounded-full border border-emerald-200">
                       <Check className="w-3.5 h-3.5" />
-                      100% Self-Hosted VPS Engine • Original Face & Exact Product Locked
+                      AI সফলভাবে রিয়েলিস্টিক Try-On ছবি তৈরি করেছে
+                      {engineUsed ? ` (${engineUsed})` : ""}
+                    </span>
+                  )}
+                  {!isLoading && errorMsg && (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold bg-red-50 text-red-700 px-3 py-1 rounded-full border border-red-200">
+                      {errorMsg}
                     </span>
                   )}
                 </div>
 
                 <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isLoading}
+                    onClick={() =>
+                      runGenerativeTryOn(
+                        userPhoto,
+                        activeMediaName,
+                        effectiveMode,
+                      )
+                    }
+                    className="text-xs font-semibold bg-cyan-50 hover:bg-cyan-100 text-cyan-800 border border-cyan-200 px-3 py-1.5 rounded-lg flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${isLoading ? "animate-spin" : ""}`}
+                    />
+                    Regenerate AI
+                  </button>
+
                   <label className="text-xs font-medium text-cyan-700 hover:underline cursor-pointer flex items-center gap-1 px-2 py-1">
                     <Upload className="w-3.5 h-3.5" />
                     অন্য ছবি দিন
@@ -816,14 +791,16 @@ const AiJewelryTryOnModal = ({
                     />
                   </label>
 
-                  <button
-                    type="button"
-                    onClick={downloadTryOnImage}
-                    className="text-xs font-medium bg-gray-100 hover:bg-gray-200 text-gray-700 px-2.5 py-1.5 rounded-lg flex items-center gap-1 cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    Save Photo
-                  </button>
+                  {generatedPhotoUrl && (
+                    <button
+                      type="button"
+                      onClick={downloadTryOnImage}
+                      className="text-xs font-medium bg-gray-100 hover:bg-gray-200 text-gray-700 px-2.5 py-1.5 rounded-lg flex items-center gap-1 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Save Photo
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -836,131 +813,63 @@ const AiJewelryTryOnModal = ({
                   </div>
                   <div className="relative w-full aspect-square flex items-center justify-center overflow-hidden bg-black/5">
                     <img
-                      src={userPhotoUrl}
+                      src={userPhoto.dataUrl}
                       alt="Original customer"
                       className="max-w-full max-h-full object-contain"
                     />
                   </div>
                 </div>
 
-                {/* Output Canvas */}
+                {/* Generative AI Result */}
                 <div className="border-2 border-cyan-600 rounded-xl overflow-hidden bg-gray-50 flex flex-col shadow-md">
                   <div className="px-3 py-2 bg-cyan-700 text-white text-xs font-semibold flex items-center justify-between">
                     <span className="flex items-center gap-1.5">
                       <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                      AI Try-On Result (100% VPS Self-Hosted)
+                      AI Try-On Result
                     </span>
                     <span className="text-[11px] bg-white/20 px-2 py-0.5 rounded">
                       After
                     </span>
                   </div>
                   <div className="relative w-full aspect-square flex items-center justify-center overflow-hidden bg-black/5">
-                    <canvas
-                      ref={outputCanvasRef}
-                      className="max-w-full max-h-full object-contain"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Fine-tune Sliders */}
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-gray-700 flex items-center gap-1.5">
-                    <Sliders className="w-3.5 h-3.5 text-cyan-700" />
-                    Fine-Tune Size, Position & Hand/Bg Cutout
-                  </span>
-
-                  <div className="flex items-center gap-3">
-                    {effectiveMode === "earrings" && (
-                      <label className="flex items-center gap-1.5 text-xs text-gray-700 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={splitPair}
-                          onChange={(e) => setSplitPair(e.target.checked)}
-                          className="accent-cyan-700"
-                        />
-                        Split Single Earring from Pair
-                      </label>
+                    {isLoading && (
+                      <div className="text-center p-6 space-y-3">
+                        <div className="w-12 h-12 border-4 border-cyan-700 border-t-transparent rounded-full animate-spin mx-auto" />
+                        <p className="text-xs md:text-sm font-semibold text-gray-700">
+                          AI আপনার চেহারা ও ছবির ফ্রেম ঠিক রেখে রিয়েলিস্টিকভাবে জুয়েলারিটি পরিয়ে দেখাচ্ছে...
+                        </p>
+                      </div>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setScale(1.1);
-                        setOffsetX(0);
-                        setOffsetY(0);
-                        setCutoutSensitivity(32);
-                      }}
-                      className="text-xs text-gray-500 hover:text-cyan-700 flex items-center gap-1 cursor-pointer"
-                    >
-                      <RotateCcw className="w-3 h-3" />
-                      Reset
-                    </button>
+                    {!isLoading && generatedPhotoUrl && (
+                      <img
+                        src={generatedPhotoUrl}
+                        alt="AI Try-On Result"
+                        className="max-w-full max-h-full object-contain"
+                      />
+                    )}
+                    {!isLoading && !generatedPhotoUrl && (
+                      <div className="text-center p-6 space-y-3">
+                        <p className="text-xs text-gray-500">
+                          {errorMsg ||
+                            "নিচের বাটনে ক্লিক করে আবার জেনারেট করুন"}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            runGenerativeTryOn(
+                              userPhoto,
+                              activeMediaName,
+                              effectiveMode,
+                            )
+                          }
+                          className="bg-cyan-700 hover:bg-cyan-800 text-white text-xs font-semibold px-4 py-2 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Wand2 className="w-3.5 h-3.5" />
+                          Generate Realistic Try-On
+                        </button>
+                      </div>
+                    )}
                   </div>
-                </div>
-
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
-                  <label className="space-y-1">
-                    <span className="text-gray-600 flex items-center gap-1">
-                      <ZoomIn className="w-3 h-3" /> Size (
-                      {Math.round(scale * 100)}%)
-                    </span>
-                    <input
-                      type="range"
-                      min="0.4"
-                      max="2.5"
-                      step="0.05"
-                      value={scale}
-                      onChange={(e) => setScale(parseFloat(e.target.value))}
-                      className="w-full accent-cyan-700"
-                    />
-                  </label>
-
-                  <label className="space-y-1">
-                    <span className="text-gray-600 flex items-center gap-1">
-                      <Move className="w-3 h-3" /> Up / Down
-                    </span>
-                    <input
-                      type="range"
-                      min="-35"
-                      max="35"
-                      step="0.5"
-                      value={offsetY}
-                      onChange={(e) => setOffsetY(parseFloat(e.target.value))}
-                      className="w-full accent-cyan-700"
-                    />
-                  </label>
-
-                  <label className="space-y-1">
-                    <span className="text-gray-600 flex items-center gap-1">
-                      <Move className="w-3 h-3" /> Left / Right
-                    </span>
-                    <input
-                      type="range"
-                      min="-35"
-                      max="35"
-                      step="0.5"
-                      value={offsetX}
-                      onChange={(e) => setOffsetX(parseFloat(e.target.value))}
-                      className="w-full accent-cyan-700"
-                    />
-                  </label>
-
-                  <label className="space-y-1">
-                    <span className="text-gray-600">
-                      Hand & Bg Filter ({cutoutSensitivity})
-                    </span>
-                    <input
-                      type="range"
-                      min="0"
-                      max="85"
-                      value={cutoutSensitivity}
-                      onChange={(e) =>
-                        setCutoutSensitivity(parseInt(e.target.value, 10))
-                      }
-                      className="w-full accent-cyan-700"
-                    />
-                  </label>
                 </div>
               </div>
             </>
