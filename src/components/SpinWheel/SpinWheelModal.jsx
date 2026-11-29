@@ -117,9 +117,11 @@ const SpinWheelModal = () => {
     }
   }, [statusData]);
 
-  // Auto-open once per browser session for users who haven't spun yet
+  // Auto-open once per browser session for users who haven't spun yet (only when enabled & autoPopup is on)
   useEffect(() => {
-    if (!visitorId || statusData?.hasSpun || wonRecord) return;
+    if (!visitorId || !statusData) return;
+    if (statusData.isEnabled === false || statusData.autoPopup === false) return;
+    if (statusData?.hasSpun || wonRecord) return;
     if (typeof window === "undefined") return;
     if (sessionStorage.getItem(SESSION_POPUP_KEY)) return;
 
@@ -129,7 +131,17 @@ const SpinWheelModal = () => {
     }, 3500);
 
     return () => clearTimeout(timer);
-  }, [visitorId, statusData?.hasSpun, wonRecord]);
+  }, [visitorId, statusData, wonRecord]);
+
+  const isEnabled = statusData ? statusData.isEnabled !== false : false;
+  const maxPrizeAmount = useMemo(
+    () => prizes.reduce((max, p) => Math.max(max, Number(p.amount) || 0), 0),
+    [prizes],
+  );
+  const modalTitle = statusData?.title || "Lucky Spin & Win Discount!";
+  const modalSubtitle =
+    statusData?.subtitle ||
+    "বোর্ডটি ঘোরান এবং জিতে নিন সরাসরি টাকার ডিসকাউন্ট কুপন";
 
   const sliceAngle = 360 / prizes.length;
 
@@ -214,6 +226,10 @@ const SpinWheelModal = () => {
     router.push("/checkout");
   };
 
+  if (!isEnabled && !wonRecord) {
+    return null;
+  }
+
   return (
     <>
       {/* Floating Trigger Button */}
@@ -229,7 +245,7 @@ const SpinWheelModal = () => {
         {wonRecord ? (
           <span>আপনার কুপন: ৳{wonRecord.prizeAmount}</span>
         ) : (
-          <span>Spin & Win • ৳500 পর্যন্ত ছাড়!</span>
+          <span>Spin & Win • ৳{maxPrizeAmount} পর্যন্ত ছাড়!</span>
         )}
       </button>
 
@@ -259,11 +275,9 @@ const SpinWheelModal = () => {
             <span>প্রতি ইউজারের জন্য ১ বার স্পিনের সুযোগ</span>
           </div>
           <h2 className="text-xl md:text-2xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-amber-200 via-yellow-400 to-amber-200">
-            Lucky Spin & Win Discount!
+            {modalTitle}
           </h2>
-          <p className="text-xs text-slate-300 mt-1 mb-4">
-            বোর্ডটি ঘোরান এবং জিতে নিন সরাসরি টাকার ডিসকাউন্ট কুপন
-          </p>
+          <p className="text-xs text-slate-300 mt-1 mb-4">{modalSubtitle}</p>
 
           {/* Casino Roulette Wheel Container */}
           <div className="relative mx-auto w-[280px] h-[280px] md:w-[310px] md:h-[310px] flex items-center justify-center">
