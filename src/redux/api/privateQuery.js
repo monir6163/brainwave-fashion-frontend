@@ -248,6 +248,18 @@ export const privateQuery = createApi({
         };
       },
     }),
+    getSpinStatus: builder.query({
+      query: ({ visitorId = "", userEmail = "" } = {}) => ({
+        url: `/api/v1/spin/status?visitorId=${encodeURIComponent(visitorId)}&userEmail=${encodeURIComponent(userEmail)}`,
+      }),
+    }),
+    playSpinWheel: builder.mutation({
+      query: (body) => ({
+        url: `/api/v1/spin/play`,
+        method: "POST",
+        body,
+      }),
+    }),
   }),
 });
 
@@ -277,4 +289,6 @@ export const {
   useMatchSareeJewelryMutation,
   useGenerateAiTryOnMutation,
   useGetJewelryCutoutQuery,
+  useGetSpinStatusQuery,
+  usePlaySpinWheelMutation,
 } = privateQuery;

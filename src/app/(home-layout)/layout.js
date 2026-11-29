@@ -7,6 +7,7 @@ import "@ant-design/v5-patch-for-react-19";
 import Footer from "@/components/Footer/Footer";
 import TagManager from "react-gtm-module";
 import pushToDataLayer from "@/utils/pushDatalayer";
+import SpinWheelModal from "@/components/SpinWheel/SpinWheelModal";
 
 const Layout = ({ children }) => {
   const [isOpen, setIsOpen] = useState(false);
@@ -45,6 +46,7 @@ const Layout = ({ children }) => {
         </div>
       </div>
       <Footer />
+      <SpinWheelModal />
     </div>
   );
 };

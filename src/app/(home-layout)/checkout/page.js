@@ -91,6 +91,23 @@ const Page = () => {
     return total + item?.price * item.quantity;
   }, 0);
 
+  useEffect(() => {
+    if (typeof window === "undefined" || totalPrice <= 0 || appliedCoupon) return;
+    const pendingCode = localStorage.getItem("bw_pending_spin_coupon");
+    if (!pendingCode) return;
+
+    setCouponCode(pendingCode);
+    findCoupon(pendingCode)
+      .unwrap()
+      .then((res) => {
+        if (res?.data && res.data.discountValue <= totalPrice) {
+          setAppliedCoupon(res.data);
+          message.success(`Spin Coupon applied: ${res.data.code} (-৳${res.data.discountValue})`);
+        }
+      })
+      .catch(() => {});
+  }, [totalPrice, appliedCoupon, findCoupon]);
+
   const getInTotalPrice = () => {
     if (appliedCoupon) {
       return totalPrice + deliveryCharge - appliedCoupon?.discountValue;
@@ -152,7 +169,9 @@ const Page = () => {
       }
     } catch (error) {
       console.error("Error applying coupon:", error);
-      message.error("Failed to apply coupon. Please try again.");
+      message.error(
+        error?.data?.message || "Failed to apply coupon. Please try again.",
+      );
     }
   };
 
