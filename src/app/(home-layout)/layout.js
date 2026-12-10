@@ -8,6 +8,7 @@ import Footer from "@/components/Footer/Footer";
 import TagManager from "react-gtm-module";
 import pushToDataLayer from "@/utils/pushDatalayer";
 import SpinWheelModal from "@/components/SpinWheel/SpinWheelModal";
+import VoiceAssistantWidget from "@/components/VoiceAssistant/VoiceAssistantWidget";
 
 const Layout = ({ children }) => {
   const [isOpen, setIsOpen] = useState(false);
@@ -47,6 +48,7 @@ const Layout = ({ children }) => {
       </div>
       <Footer />
       <SpinWheelModal />
+      <VoiceAssistantWidget />
     </div>
   );
 };

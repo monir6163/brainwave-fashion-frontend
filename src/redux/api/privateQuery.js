@@ -260,6 +260,13 @@ export const privateQuery = createApi({
         body,
       }),
     }),
+    askVoiceRagAssistant: builder.mutation({
+      query: (body) => ({
+        url: `/api/v1/ai/voice-rag`,
+        method: "POST",
+        body,
+      }),
+    }),
   }),
 });
 
@@ -291,4 +298,5 @@ export const {
   useGetJewelryCutoutQuery,
   useGetSpinStatusQuery,
   usePlaySpinWheelMutation,
+  useAskVoiceRagAssistantMutation,
 } = privateQuery;
