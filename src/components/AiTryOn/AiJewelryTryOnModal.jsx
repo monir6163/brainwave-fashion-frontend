@@ -16,6 +16,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { BsCartPlusFill } from "react-icons/bs";
 import { IoBagSharp } from "react-icons/io5";
+import { extractFacePolygonFromDataUrl } from "./faceLock";
 
 /**
  * Generative AI Jewelry Virtual Try-On Modal
@@ -477,6 +478,7 @@ const AiJewelryTryOnModal = ({
           tags: product?.tags || [],
           width: photoObj.width || 768,
           height: photoObj.height || 768,
+          facePolygon: photoObj.facePolygon || null,
         }).unwrap();
 
         if (res?.success && res?.image) {
@@ -541,10 +543,13 @@ const AiJewelryTryOnModal = ({
       }
 
       const fallbackMsg =
-        backendErrMsg && backendErrMsg.includes("Gemini API Error")
-          ? `${backendErrMsg} — পাশাপাশি এই মুহূর্তে ফ্রি GPU সার্ভারও ব্যস্ত আছে।`
+        backendErrMsg &&
+        (backendErrMsg.includes("AI API Error") ||
+          backendErrMsg.includes("Gemini API Error") ||
+          backendErrMsg.includes("অনেকগুলো Try-On"))
+          ? `${backendErrMsg}`
           : backendErrMsg ||
-            "AI GPU সার্ভার এই মুহূর্তে ব্যস্ত আছে। Hostinger VPS-এ `vps-ai-service` চালু করুন অথবা `.env`-এ `GEMINI_API_KEY` দিন।";
+            "AI GPU সার্ভার এই মুহূর্তে ব্যস্ত আছে। `.env`-এ `FAL_KEY` অথবা `GEMINI_API_KEY` দিন।";
       setErrorMsg(fallbackMsg);
       message.error(fallbackMsg);
     } catch (err) {
@@ -561,8 +566,10 @@ const AiJewelryTryOnModal = ({
 
   const handlePhotoReady = async (rawDataUrl) => {
     const prepared = await prepareCustomerPhoto(rawDataUrl, 896);
-    setUserPhoto(prepared);
-    runGenerativeTryOn(prepared, activeMediaName, effectiveMode);
+    const facePolygon = await extractFacePolygonFromDataUrl(prepared.dataUrl, 0.04);
+    const enrichedPhoto = { ...prepared, facePolygon };
+    setUserPhoto(enrichedPhoto);
+    runGenerativeTryOn(enrichedPhoto, activeMediaName, effectiveMode);
   };
 
   const handleFileUpload = (e) => {
