@@ -1,9 +1,10 @@
 import { useAppDispatch } from "@/redux/hooks";
 // import { changeOrderModal } from "@/redux/slice/orderModalSlice";
 import { addToCart } from "@/utils/cart";
+import getMedia from "@/utils/getMedia";
 import { isProductOutOfStock } from "@/utils/stock";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { RxCross2 } from "react-icons/rx";
 
 const LandingSelectAttributeModal = ({
@@ -28,12 +29,50 @@ const LandingSelectAttributeModal = ({
 
   const dispatch = useAppDispatch();
 
+  const selectedColorItem = useMemo(
+    () =>
+      (productDetials?.attributes?.color || []).find(
+        (c) => c?.name === selectedColor,
+      ) || null,
+    [productDetials?.attributes?.color, selectedColor],
+  );
+
+  const matchedVariant = useMemo(() => {
+    const variants = productDetials?.variants || [];
+    if (!variants.length || !selectedColorItem) return null;
+
+    const valNorm = String(selectedColorItem?.value ?? "").trim().toLowerCase();
+    const nameNorm = String(selectedColorItem?.name ?? "").trim().toLowerCase();
+
+    const colorMatches = variants.filter((v) => {
+      const attrs = v?.attributes || {};
+      const colorKey = Object.keys(attrs).find(
+        (k) => String(k).trim().toLowerCase() === "color",
+      );
+      if (!colorKey) return false;
+      const vColor = String(attrs[colorKey] ?? "").trim().toLowerCase();
+      return (valNorm && vColor === valNorm) || (nameNorm && vColor === nameNorm);
+    });
+
+    if (!colorMatches.length) return null;
+    return colorMatches.find((v) => v?.media?.length > 0) || colorMatches[0];
+  }, [productDetials?.variants, selectedColorItem]);
+
+  const activeImageName =
+    matchedVariant?.media?.[0]?.name || productDetials?.media?.[0]?.name || "";
+
+  const activePrice =
+    matchedVariant?.price !== undefined && matchedVariant?.price !== null
+      ? Number(matchedVariant.price) - (Number(matchedVariant.discount) || 0)
+      : (Number(productDetials?.price) || 0) -
+        (Number(productDetials?.discount) || 0);
+
   const addProductToCart = () => {
     addToCart(dispatch, {
       product: productDetials?._id,
       name: productDetials?.title,
-      price: productDetials?.price - productDetials?.discount,
-      image: productDetials?.media[0]?.name,
+      price: activePrice,
+      image: activeImageName,
       quantity: 1,
       color: selectedColor,
       material: selectedMaterial,
@@ -121,6 +160,29 @@ const LandingSelectAttributeModal = ({
           </div>
 
           <div className="my-5">
+            {activeImageName && (
+              <div className="flex items-center gap-3 p-3 mb-4 rounded-lg bg-gray-50 border border-gray-200">
+                <img
+                  key={activeImageName}
+                  src={getMedia(activeImageName)}
+                  alt={productDetials?.title || ""}
+                  className="w-16 h-16 rounded-md object-cover border"
+                />
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-gray-900 truncate">
+                    {productDetials?.title}
+                  </p>
+                  <p className="text-sm font-bold text-cyan-700">
+                    ৳{activePrice}
+                  </p>
+                  {selectedColor && (
+                    <p className="text-xs text-gray-500">
+                      Selected Color: {selectedColor}
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
             {/* Color */}
             {productDetials?.attributes?.color?.length > 0 && (
               <div>

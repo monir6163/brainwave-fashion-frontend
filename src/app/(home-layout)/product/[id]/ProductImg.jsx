@@ -15,19 +15,23 @@ const ProductImg = ({
   const [productDefaultPhoto, setProductDefaultPhoto] = useState(0);
   const mainImgRef = useRef();
 
+  const mediaKey = (media || []).map((m) => m?.name || m?._id || "").join("|");
+
   // ✅ media prop change হলে (variant বদলালে) selected index রিসেট করা
   useEffect(() => {
     setProductDefaultPhoto(0);
-  }, [media]);
+  }, [mediaKey]);
 
-  const getMainPhoto = () => {
-    return media?.length > 0
-      ? getMedia(media[productDefaultPhoto]?.name || media[0]?.name)
+  const safeIndex =
+    media?.length > 0 ? Math.min(productDefaultPhoto, media.length - 1) : 0;
+
+  const mainPhotoSrc =
+    media?.length > 0
+      ? getMedia(media[safeIndex]?.name || media[0]?.name)
       : "";
-  };
 
   const activeImg = (i) => {
-    return productDefaultPhoto === i ? true : false;
+    return safeIndex === i;
   };
 
   return (
@@ -62,10 +66,11 @@ const ProductImg = ({
         className={`w-full xl:w-[85%] border border-gray-100  relative rounded-xl overflow-hidden aspect-square`}
       >
         <AntdImage
+          key={mainPhotoSrc}
           width={500}
           height={500}
           preview={true}
-          src={getMainPhoto()}
+          src={mainPhotoSrc}
           className="!w-full  left-0 top-0 absolute object-cover  !h-full z-40"
           alt=""
         />

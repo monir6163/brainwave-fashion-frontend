@@ -107,60 +107,72 @@ const ProductDetails = ({ data }) => {
     }, {});
   }, [selectedAttribute]);
 
+  const normalizeAttrs = (attrs = {}) => {
+    const out = {};
+    if (!attrs || typeof attrs !== "object") return out;
+    Object.entries(attrs).forEach(([k, v]) => {
+      out[String(k).trim().toLowerCase()] = String(v ?? "").trim().toLowerCase();
+    });
+    return out;
+  };
+
+  const doesAttrMatch = (variantVal, selectedEntry) => {
+    if (!selectedEntry) return false;
+    const vNorm = String(variantVal ?? "").trim().toLowerCase();
+    if (!vNorm) return false;
+    const valNorm = String(selectedEntry.matchValue ?? "").trim().toLowerCase();
+    const nameNorm = String(selectedEntry.name ?? "").trim().toLowerCase();
+    return (valNorm && vNorm === valNorm) || (nameNorm && vNorm === nameNorm);
+  };
+
   // Variant matched purely by color — drives which images are shown.
-  // This resolves as soon as color is picked, without waiting for
-  // size / material / height / width to also be selected.
+  // Matches against BOTH color hex value AND color name, and prefers a variant with media.
   const colorMatchedVariant = useMemo(() => {
     if (!data?.variants || data.variants.length === 0) return null;
-    const selectedColor = selectedPlain?.color;
-    if (!selectedColor) return null;
+    const selectedColorObj = selectedAttribute?.color;
+    if (!selectedColorObj) return null;
 
-    return data.variants.find((v) => {
-      const variantColor = String(v?.attributes?.color ?? "")
-        .trim()
-        .toLowerCase();
-      return variantColor === String(selectedColor).trim().toLowerCase();
+    const colorMatches = data.variants.filter((v) => {
+      const vAttrs = normalizeAttrs(v?.attributes);
+      return doesAttrMatch(vAttrs.color, selectedColorObj);
     });
-  }, [selectedPlain, data?.variants]);
+
+    if (colorMatches.length === 0) return null;
+    return colorMatches.find((v) => v?.media?.length > 0) || colorMatches[0];
+  }, [selectedAttribute, data?.variants]);
 
   // ✅ Variant matched on whichever attributes the user has ACTUALLY selected
-  // so far — no need to wait for every attribute to be picked before
-  // price/stock reacts. Among partial matches, prefer the one that matches
-  // the most selected attributes (the most specific / complete match).
+  // Matches against BOTH attribute value AND attribute name (case-insensitive).
   const matchedVariant = useMemo(() => {
     if (!data?.variants || data.variants.length === 0) return null;
 
-    const selectedKeys = Object.keys(selectedPlain);
-    if (selectedKeys.length === 0) return null;
+    const selectedEntries = Object.entries(selectedAttribute);
+    if (selectedEntries.length === 0) return null;
 
     const candidates = data.variants.filter((v) => {
-      const vAttrs = v.attributes || {};
-      return selectedKeys.every((key) => {
-        if (!(key in vAttrs)) return true;
-        const variantVal = String(vAttrs[key] ?? "")
-          .trim()
-          .toLowerCase();
-        const selectedVal = String(selectedPlain[key] ?? "")
-          .trim()
-          .toLowerCase();
-        return variantVal === selectedVal;
+      const vAttrs = normalizeAttrs(v?.attributes);
+      return selectedEntries.every(([key, selObj]) => {
+        const kNorm = String(key).trim().toLowerCase();
+        if (!(kNorm in vAttrs)) return true;
+        return doesAttrMatch(vAttrs[kNorm], selObj);
       });
     });
 
     if (candidates.length === 0) return null;
 
     return candidates.reduce((best, curr) => {
-      const currScore = Object.keys(curr.attributes || {}).filter((k) =>
-        selectedKeys.includes(k),
-      ).length;
+      const currAttrs = normalizeAttrs(curr?.attributes);
+      const bestAttrs = normalizeAttrs(best?.attributes);
+      const currScore =
+        selectedEntries.filter(([k]) => String(k).trim().toLowerCase() in currAttrs).length * 2 +
+        (curr?.media?.length > 0 ? 1 : 0);
       const bestScore = best
-        ? Object.keys(best.attributes || {}).filter((k) =>
-            selectedKeys.includes(k),
-          ).length
+        ? selectedEntries.filter(([k]) => String(k).trim().toLowerCase() in bestAttrs).length * 2 +
+          (best?.media?.length > 0 ? 1 : 0)
         : -1;
       return currScore > bestScore ? curr : best;
     }, null);
-  }, [selectedPlain, data?.variants]);
+  }, [selectedAttribute, data?.variants]);
 
   const displayMedia =
     colorMatchedVariant?.media?.length > 0
@@ -354,7 +366,7 @@ const ProductDetails = ({ data }) => {
                         </p>
                         {selectedAttribute[attr]?.name && (
                           <span className="text-xs text-gray-800 font-medium">
-                            {/* : {selectedAttribute[attr].name} */}
+                            : {selectedAttribute[attr].name}
                           </span>
                         )}
                       </div>
