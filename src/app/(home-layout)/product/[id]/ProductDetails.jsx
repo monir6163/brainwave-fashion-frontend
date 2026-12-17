@@ -181,6 +181,31 @@ const ProductDetails = ({ data }) => {
         ? matchedVariant.media
         : data?.media;
 
+  // When no per-variant media is uploaded, map the selected color's index
+  // to the corresponding image index in product `data.media` so selecting
+  // Color #2 (e.g. skyblue) immediately switches the gallery to Image #2.
+  const selectedColorMediaIndex = useMemo(() => {
+    const hasVariantMedia =
+      colorMatchedVariant?.media?.length > 0 || matchedVariant?.media?.length > 0;
+    if (hasVariantMedia) return 0;
+
+    const selectedColorName = selectedAttribute?.color?.name;
+    if (!selectedColorName) return 0;
+
+    const colors = data?.attributes?.color || [];
+    const idx = colors.findIndex((c) => c?.name === selectedColorName);
+    if (idx >= 0 && idx < (displayMedia?.length || 0)) {
+      return idx;
+    }
+    return 0;
+  }, [
+    colorMatchedVariant,
+    matchedVariant,
+    selectedAttribute?.color?.name,
+    data?.attributes?.color,
+    displayMedia?.length,
+  ]);
+
   useEffect(() => {
     if (matchedVariant?.price !== undefined && matchedVariant?.price !== null) {
       setProductPrice(matchedVariant.price - (matchedVariant.discount || 0));
@@ -252,7 +277,10 @@ const ProductDetails = ({ data }) => {
         product: data?._id,
         name: data?.title,
         price: productPrice,
-        image: displayMedia?.[0]?.name || data?.media?.[0]?.name,
+        image:
+          displayMedia?.[selectedColorMediaIndex]?.name ||
+          displayMedia?.[0]?.name ||
+          data?.media?.[0]?.name,
         quantity: quantity,
         color: selectedAttribute.color?.name || "",
         material: selectedAttribute.material?.name || "",
@@ -313,6 +341,7 @@ const ProductDetails = ({ data }) => {
             isFavorite={isFavorite}
             handleAddToWishList={handleAddToWishList}
             media={displayMedia}
+            activeIndex={selectedColorMediaIndex}
             data={data}
           />
         </div>

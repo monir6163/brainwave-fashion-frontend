@@ -7,20 +7,21 @@ import { FaHeart } from "react-icons/fa6";
 
 const ProductImg = ({
   media,
+  activeIndex = 0,
   data,
   setIsFavorite,
   isFavorite,
   handleAddToWishList,
 }) => {
-  const [productDefaultPhoto, setProductDefaultPhoto] = useState(0);
+  const [productDefaultPhoto, setProductDefaultPhoto] = useState(activeIndex || 0);
   const mainImgRef = useRef();
 
   const mediaKey = (media || []).map((m) => m?.name || m?._id || "").join("|");
 
-  // ✅ media prop change হলে (variant বদলালে) selected index রিসেট করা
+  // ✅ media বা selected color index বদলালে মূল ছবি তাৎক্ষণিকভাবে আপডেট করা
   useEffect(() => {
-    setProductDefaultPhoto(0);
-  }, [mediaKey]);
+    setProductDefaultPhoto(activeIndex || 0);
+  }, [mediaKey, activeIndex]);
 
   const safeIndex =
     media?.length > 0 ? Math.min(productDefaultPhoto, media.length - 1) : 0;

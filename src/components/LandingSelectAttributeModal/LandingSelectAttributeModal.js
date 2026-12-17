@@ -58,8 +58,19 @@ const LandingSelectAttributeModal = ({
     return colorMatches.find((v) => v?.media?.length > 0) || colorMatches[0];
   }, [productDetials?.variants, selectedColorItem]);
 
+  const selectedColorIndex = useMemo(() => {
+    if (!selectedColor) return 0;
+    const idx = (productDetials?.attributes?.color || []).findIndex(
+      (c) => c?.name === selectedColor,
+    );
+    return idx >= 0 && idx < (productDetials?.media?.length || 0) ? idx : 0;
+  }, [productDetials?.attributes?.color, productDetials?.media?.length, selectedColor]);
+
   const activeImageName =
-    matchedVariant?.media?.[0]?.name || productDetials?.media?.[0]?.name || "";
+    matchedVariant?.media?.[0]?.name ||
+    productDetials?.media?.[selectedColorIndex]?.name ||
+    productDetials?.media?.[0]?.name ||
+    "";
 
   const activePrice =
     matchedVariant?.price !== undefined && matchedVariant?.price !== null
