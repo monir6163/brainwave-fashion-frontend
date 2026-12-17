@@ -67,6 +67,7 @@ const LandingSelectAttributeModal = ({
   }, [productDetials?.attributes?.color, productDetials?.media?.length, selectedColor]);
 
   const activeImageName =
+    selectedColorItem?.image ||
     matchedVariant?.media?.[0]?.name ||
     productDetials?.media?.[selectedColorIndex]?.name ||
     productDetials?.media?.[0]?.name ||

@@ -91,6 +91,7 @@ const ProductDetails = ({ data }) => {
           name: item.name,
           matchValue: item.value,
           extraCharge: item?.extraCharge || 0,
+          image: item?.image || "",
         },
       };
     });
@@ -174,17 +175,36 @@ const ProductDetails = ({ data }) => {
     }, null);
   }, [selectedAttribute, data?.variants]);
 
-  const displayMedia =
+  const baseDisplayMedia =
     colorMatchedVariant?.media?.length > 0
       ? colorMatchedVariant.media
       : matchedVariant?.media?.length > 0
         ? matchedVariant.media
-        : data?.media;
+        : data?.media || [];
 
-  // When no per-variant media is uploaded, map the selected color's index
-  // to the corresponding image index in product `data.media` so selecting
-  // Color #2 (e.g. skyblue) immediately switches the gallery to Image #2.
+  // If the selected color has a dedicated `image` assigned in Admin (`AddColor`),
+  // make sure it is included and shown immediately!
+  const assignedColorImg = selectedAttribute?.color?.image || "";
+
+  const displayMedia = useMemo(() => {
+    if (!assignedColorImg) return baseDisplayMedia;
+    const exists = baseDisplayMedia.some((m) => m?.name === assignedColorImg);
+    if (exists) return baseDisplayMedia;
+    return [{ name: assignedColorImg, type: "image/jpeg" }, ...baseDisplayMedia];
+  }, [assignedColorImg, baseDisplayMedia]);
+
+  // Determine which image index in `displayMedia` should be active:
+  // 1. Assigned color image (from Admin Color picker/upload)
+  // 2. Variant media (starts at 0)
+  // 3. Color index fallback into product `data.media`
   const selectedColorMediaIndex = useMemo(() => {
+    if (assignedColorImg) {
+      const assignedIdx = displayMedia.findIndex(
+        (m) => m?.name === assignedColorImg,
+      );
+      if (assignedIdx >= 0) return assignedIdx;
+    }
+
     const hasVariantMedia =
       colorMatchedVariant?.media?.length > 0 || matchedVariant?.media?.length > 0;
     if (hasVariantMedia) return 0;
@@ -199,11 +219,12 @@ const ProductDetails = ({ data }) => {
     }
     return 0;
   }, [
+    assignedColorImg,
     colorMatchedVariant,
     matchedVariant,
     selectedAttribute?.color?.name,
     data?.attributes?.color,
-    displayMedia?.length,
+    displayMedia,
   ]);
 
   useEffect(() => {
